@@ -124,3 +124,17 @@ transactions:
 
 A rule that fires says why, naming the fields and values: `blocked: sum(amount) > 100 [sum(amount)=120, amount=40]`. A missing field means the
 condition does not apply (as with `field/op/value`); a wrong type or a divide by zero blocks (`block_if`) or asks a human (`consent_if`).
+
+## Verifying the receipt log
+
+Every receipt carries `prev_receipt_sha256`, the hash of the receipt before it (the first carries the all-zero genesis hash), so a ledger's receipts form one chain.
+Writers are serialised per ledger by one SQLite `BEGIN IMMEDIATE` (the chain head is read and the next receipt inserted in the same write transaction), so
+concurrent threads or processes queue instead of forking the chain.
+
+```bash
+usepanel verify-log --ledger panel.db --pubkey receipt_ed25519.pem.pub          # VALID, or the exact receipt index where it breaks and why
+usepanel checkpoint --ledger panel.db --key ~/.config/panel/receipt_ed25519.pem --out cp.json   # store this OFF the ledger's host
+usepanel verify-log --ledger panel.db --pubkey ... --checkpoint cp.json         # also catches deletion of the newest receipts
+```
+
+Without a checkpoint, deleting the newest receipts leaves a shorter valid chain; that is a property of any hash chain, which is why the signed checkpoint exists.

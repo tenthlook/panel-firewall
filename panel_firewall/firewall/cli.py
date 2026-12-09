@@ -316,6 +316,38 @@ def cmd_verify_chain(a):
     return 0 if res.ok else 1
 
 
+def cmd_verify_log(a):
+    from panel_firewall.firewall.chainlog import verify_log
+    from panel_firewall.firewall.receipts import load_public_key
+    led = _ledger(a)
+    cp = json.loads(Path(a.checkpoint).read_text()) if a.checkpoint else None
+    res = verify_log(led.receipts(), load_public_key(a.pubkey) if a.pubkey else None, cp)
+    if a.json:
+        print(json.dumps(res.to_dict(), indent=2))
+    elif res.ok:
+        print(f"VALID: {res.count} receipts, chain intact from genesis, head {res.head}")
+    else:
+        print(f"BROKEN at receipt index {res.break_index} (of {res.count}): {res.reason}")
+        for m in res.errors:
+            print("  -", m)
+    if not a.json:
+        for m in res.notes:
+            print("note:", m)
+    return 0 if res.ok else 1
+
+
+def cmd_checkpoint(a):
+    from datetime import UTC, datetime
+
+    from panel_firewall.firewall.chainlog import make_checkpoint
+    from panel_firewall.firewall.receipts import Signer
+    rs = _ledger(a).receipts()
+    cp = make_checkpoint(rs, Signer.load(a.key), datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    Path(a.out).write_text(json.dumps(cp, indent=2))
+    print(f"signed checkpoint: {cp['count']} receipts, head {cp['head']}. Keep it somewhere the ledger's host cannot edit.")
+    return 0
+
+
 def cmd_export(a):
     out = _ledger(a).receipts()
     if a.scrub:
@@ -484,6 +516,11 @@ def main(argv=None) -> int:
     p = sub.add_parser("verify-chain", help="check the ledger's receipt chain (deleted/edited/reordered receipts)")
     common(p); p.add_argument("--pubkey"); p.add_argument("--expect-head"); p.add_argument("--expect-count", type=int)
     p.set_defaults(fn=cmd_verify_chain)
+    p = sub.add_parser("verify-log", help="walk the receipt chain; report valid, or the exact index where it breaks and why")
+    common(p); p.add_argument("--pubkey"); p.add_argument("--checkpoint", help="signed checkpoint from `usepanel checkpoint` (detects removal of the newest receipts)")
+    p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_verify_log)
+    p = sub.add_parser("checkpoint", help="write a signed {count, head} checkpoint of the receipt chain to store elsewhere")
+    common(p); p.add_argument("--key"); p.add_argument("--out", required=True); p.set_defaults(fn=cmd_checkpoint)
     p = sub.add_parser("export-receipts"); common(p); p.add_argument("--out", required=True)
     p.add_argument("--scrub", action="store_true", help="mask emails/phones/cards/keys in the reasons (the copy will no longer verify)")
     p.set_defaults(fn=cmd_export)
