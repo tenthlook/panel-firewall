@@ -36,6 +36,7 @@ Changelog = "https://github.com/tenthlook/panel-firewall/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio"]
+discovery = ["pypdf>=5"]
 llm = ["openai>=1"]          # only for eval/run_llm_eval.py
 
 [project.scripts]

@@ -46,12 +46,28 @@ class Outcome:
 
 class Firewall:
     def __init__(self, policy: Policy, ledger: Ledger, signer: Signer, connectors: list[Connector], mode: str | None = None,
-                 clock=time.time, consent_wait: float = 0.0, sleep=time.sleep):
+                 clock=time.time, consent_wait: float = 0.0, sleep=time.sleep, capture_state: bool | None = None):
         if signer is None:
             raise FirewallError("a signing key is required (run `usepanel keygen`)")
         self.policy, self.ledger, self.signer, self.connectors = policy, ledger, signer, connectors
         self.mode = mode or policy.mode
         self.clock, self.consent_wait, self.sleep = clock, consent_wait, sleep
+        self.capture_state = capture_state if capture_state is not None else policy.raw.get("capture_state", self.mode == "shadow")
+        from panel_firewall.firewall.transactions import TransactionManager
+        self.transactions = TransactionManager(self)
+
+    def rollback_plan(self, transaction_id):
+        from panel_firewall.firewall.rollback import rollback_plan
+        return rollback_plan(self, transaction_id)
+
+    def begin_transaction(self, transaction_id, expected_steps=None, session="default", parent_transaction_id=None):
+        return self.transactions.begin(transaction_id, expected_steps, session, parent_transaction_id)
+
+    def end_transaction(self, transaction_id):
+        return self.transactions.end(transaction_id)
+
+    def transaction(self, transaction_id):
+        return self.transactions.get(transaction_id)
 
     # -------------------------------------------------------------- helpers
     def connector_for(self, tool: str) -> Connector | None:
@@ -143,11 +159,11 @@ class Firewall:
         v = action.args.get(rule.get("amount_field", "amount")) if isinstance(action.args, dict) else None
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
-    def _receipt(self, action: Action, key: str, verdict: Verdict, outcome: str, result_id, approved_by=None, extra=()) -> dict | None:
+    def _receipt(self, action: Action, key: str, verdict: Verdict, outcome: str, result_id, approved_by=None, extra=(), before_state=None, after_state=None) -> dict | None:
         try:
             ts = self.clock()
             return self.ledger.append_receipt(key, action.conversation_id, action.tool, lambda prev: make_receipt(
-                self.signer, action, key, self.policy.sha256, self.policy.version, verdict, outcome, result_id, ts, approved_by, prev, extra))
+                self.signer, action, key, self.policy.sha256, self.policy.version, verdict, outcome, result_id, ts, approved_by, prev, extra, before_state, after_state, self.transactions.current.get()))
         except Exception as e:  # the action already happened or was refused; a missing receipt must be visible
             log.error("could not write receipt for %s: %s", key, type(e).__name__)
             return None
@@ -172,7 +188,15 @@ class Firewall:
     # -------------------------------------------------------------- main entry
     def handle(self, action: Action) -> Outcome:
         try:
-            return self._handle(action)
+            txid = self.transactions.select(action) if isinstance(action.args, dict) and isinstance(action.tool, str) else None
+            token = self.transactions.current.set(txid)
+            try:
+                out = self._handle(action)
+                if txid:
+                    self.transactions.record(txid, action, out)
+                return out
+            finally:
+                self.transactions.current.reset(token)
         except Exception as e:  # fail closed
             log.exception("engine exception")
             try:
@@ -271,7 +295,9 @@ class Firewall:
                 if ap is None:
                     if led.consent_state(key) == "denied":
                         return self._blocked(action, key, ["a human denied this action"], trip=False)
-                    return Outcome("needs_consent", v, approval_id=aid, idempotency_key=key)
+                    before = self._capture_before(conn, action)
+                    rec = self._receipt(action, key, v, "needs_consent", None, before_state=before) if self.capture_state else None
+                    return Outcome("needs_consent", v, approval_id=aid, idempotency_key=key, receipt=rec)
             approver = ap.get("who")
         if self._risk(action.tool, conn) == "read" or skip_cache:
             # `_execute_read` never calls `led.claim()`: it runs every time and is never locked into the
@@ -309,19 +335,30 @@ class Firewall:
         o.shadow = shadow
         return o
 
+    def _capture_before(self, conn, action):
+        from panel_firewall.firewall.state_capture import capture_state
+        return capture_state(conn, action.tool, action.args) if self.capture_state else {}
+
+    def _capture_after(self, conn, action, result):
+        from panel_firewall.firewall.state_capture import capture_result
+        return capture_result(conn, action.tool, result) if self.capture_state else {}
+
     def _execute_read(self, action: Action, key: str, sha: str, conn: Connector, v: Verdict, rv: Verdict | None = None,
                       extra=()) -> Outcome:
+        before = self._capture_before(conn, action)
         try:
             res = conn.execute(action, self.mode)
         except Exception as e:
             res = Result(False, error=f"{type(e).__name__}: {e}"[:500])
+        after = self._capture_after(conn, action, res)
         if not res.ok:
             self.ledger.append(key, action.conversation_id, action.tool, "failed", {"action_sha": sha, "error": res.error})
-            return Outcome("failed", v, res, idempotency_key=key)
+            return Outcome("failed", v, res, idempotency_key=key,
+                           receipt=self._receipt(action, key, rv or v, "failed", res.result_id, before_state=before, after_state=after) if self.capture_state else None)
         self.ledger.append(key, action.conversation_id, action.tool, "read",
                            {"action_sha": sha, "result_id": res.result_id, "amount": None})
         anomaly.observe(self.policy, self.ledger, action, key, self.clock())
-        return Outcome("executed", v, res, receipt=self._receipt(action, key, rv or v, "executed", res.result_id, extra=extra), idempotency_key=key)
+        return Outcome("executed", v, res, receipt=self._receipt(action, key, rv or v, "executed", res.result_id, extra=extra, before_state=before, after_state=after), idempotency_key=key)
 
     def _wait_for_approval(self, key: str, sha: str):
         deadline = time.monotonic() + self.consent_wait
@@ -341,21 +378,25 @@ class Firewall:
         if status == "in_flight":
             return Outcome("in_flight", Verdict(BLOCK, ["this action is already running (or a previous run's outcome is unknown); not run again"]),
                            idempotency_key=key)
+        before = self._capture_before(conn, action)
         try:
             res = conn.execute(action, self.mode)
         except Exception as e:
             res = Result(False, error=f"{type(e).__name__}: {e}"[:500])
+        after = self._capture_after(conn, action, res)
         if not res.ok and res.unknown:   # may or may not have happened: leave the key 'claimed' (no automatic retry)
             led.append(key, action.conversation_id, action.tool, "unknown_outcome", {"action_sha": sha, "error": res.error})
-            return Outcome("failed", v, res, idempotency_key=key)
+            return Outcome("failed", v, res, idempotency_key=key,
+                           receipt=self._receipt(action, key, rv or v, "failed", res.result_id, before_state=before, after_state=after) if self.capture_state else None)
         if not res.ok:
             led.append(key, action.conversation_id, action.tool, "failed", {"action_sha": sha, "error": res.error})
-            return Outcome("failed", v, res, idempotency_key=key)  # no 'executed' event: the key can be retried
+            return Outcome("failed", v, res, idempotency_key=key,
+                           receipt=self._receipt(action, key, rv or v, "failed", res.result_id, before_state=before, after_state=after) if self.capture_state else None)  # no 'executed' event: the key can be retried
         led.append(key, action.conversation_id, action.tool, "executed",
                    {"action_sha": sha, "result_id": res.result_id, "output": res.output, "amount": self._amount(action),
                     "approved_by": approver})
         anomaly.observe(self.policy, led, action, key, self.clock())
-        rec = self._receipt(action, key, rv or v, "executed", res.result_id, approver, extra)
+        rec = self._receipt(action, key, rv or v, "executed", res.result_id, approver, extra, before_state=before, after_state=after)
         return Outcome("executed", v, res, receipt=rec, idempotency_key=key)
 
 

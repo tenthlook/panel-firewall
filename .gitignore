@@ -7,3 +7,14 @@ node_modules/
 *.sqlite
 *.pem
 .env
+
+# trained/learned models must never enter this repo (enforcement path is deterministic)
+models/
+*.onnx
+*.pkl
+*.pt
+*.pth
+*.joblib
+*.safetensors
+*_model*.json
+residual_*.json

@@ -114,9 +114,13 @@ def detail_record(action: Action, idem_key: str, policy_version: str, outcome: s
 
 def make_receipt(signer: Signer, action: Action, idem_key: str, policy_sha: str, policy_version: str, verdict: Verdict,
                  outcome: str, result_id: str | None, ts: float, approved_by: str | None = None,
-                 prev_receipt_sha256: str = core.GENESIS, extra_reasons: tuple = ()) -> tuple[dict, dict]:
+                 prev_receipt_sha256: str = core.GENESIS, extra_reasons: tuple = (), before_state: dict | None = None,
+                 after_state: dict | None = None, transaction_id: str | None = None) -> tuple[dict, dict]:
     """(core receipt, detail record). The caller stores both together and supplies the ledger's current chain head."""
     detail = detail_record(action, idem_key, policy_version, outcome, result_id, ts, approved_by)
+    detail.update(before_state=before_state or {}, after_state=after_state or {})
+    if transaction_id is not None:
+        detail["transaction_id"] = transaction_id
     reasons = [*verdict.reasons, f"outcome={outcome}", f"tool={action.tool}", f"policy_version={policy_version}",
                f"idempotency_key={idem_key}"]
     if result_id is not None:

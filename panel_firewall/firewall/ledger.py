@@ -153,6 +153,10 @@ class Ledger:
                     {"approval_id": aid, "who": who, "reason": reason, "action_sha": sha, **extra})
         return True, "denied" if deny else "approved"
 
+    def close(self):
+        with self._lock:
+            self._db.close()
+
     # ------------------------------------------------------------------ reads
     def _rows(self, q: str, args=()) -> list[tuple]:
         with self._lock:

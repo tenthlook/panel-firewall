@@ -285,7 +285,12 @@ def cmd_ui(a):
 def cmd_verify(a):
     from panel_firewall.firewall.receipts import load_public_key, verify_receipt
     r = json.loads(Path(a.file).read_text())
-    problems = verify_receipt(r, load_public_key(a.pubkey), a.policy)
+    if 'receipt' in r and 'detail' in r:
+        from panel_firewall.firewall.artifacts import verify_artifact
+        problems = verify_artifact(r, load_public_key(a.pubkey), getattr(a, 'artifact_file', None), a.policy)
+        r = r['receipt']
+    else:
+        problems = verify_receipt(r, load_public_key(a.pubkey), a.policy)
     if problems:
         print("INVALID: " + "; ".join(problems))
         return 1
@@ -354,6 +359,90 @@ def cmd_serve(a):
     return run_serve(a)
 
 
+def cmd_rollback(a):
+    from dataclasses import asdict
+
+    from panel_firewall.firewall.config import build_firewall
+    from panel_firewall.firewall.pin import ApprovalGate, PinStore, read_secret_from_tty
+    from panel_firewall.firewall.rollback import (
+        execute_configured_rollback,
+        rollback_plan,
+    )
+    fw = build_firewall(a.policy, a.ledger, a.key)
+    if fw.mode in ("shadow", "dry_run"):
+        fw.mode = fw.policy.enforce_mode
+    plan = rollback_plan(fw, a.transaction_id)
+    print(json.dumps([asdict(p) for p in plan], indent=2))
+    store = PinStore(a.pin_file)
+    pin = None
+    if store.is_set():
+        pin = read_secret_from_tty("Rollback approval PIN: ")
+        store.verify(pin)
+        gate = ApprovalGate(fw.ledger, store)
+        approve = lambda aid, action: gate.decide(aid, a.who or getpass.getuser(), pin)[0]
+    else:
+        if input("Execute this rollback plan? Type yes: ").strip() != "yes":
+            print("Rollback cancelled")
+            return 1
+        approve = lambda aid, action: fw.ledger.approve(aid, a.who or getpass.getuser(), reason="confirmed rollback")[0]
+    tx = execute_configured_rollback(fw, a.transaction_id, confirmed=True, approve=approve, plan=plan)
+    print(json.dumps({"transaction_id": tx.transaction_id, "status": tx.status, "inconsistencies": tx.inconsistencies}))
+    return 0 if tx.status == 'complete' else 1
+
+
+def cmd_discover(a):
+    from panel_firewall.firewall.discovery import discover_to_file
+    from panel_firewall.firewall.policy import load_policy
+    from panel_firewall.firewall.receipts import Signer
+    key = a.key
+    if a.policy and not key:
+        key = (load_policy(a.policy).raw.get('receipts') or {}).get('key_path')
+    output = a.out or str(Path(a.policy or a.documents[0]).with_suffix('.discovered.yaml'))
+    result = discover_to_file(a.documents, output, Signer.load(key))
+    print(f"Wrote {len(result['rules'])} rules to {output}; contradictions: {len(result['contradictions'])}; unrecognized statements: {len(result['unrecognized'])}")
+    return 1 if result['contradictions'] else 0
+
+
+def cmd_simulate(a):
+    import yaml
+
+    from panel_firewall.firewall.policy import load_policy
+    from panel_firewall.firewall.receipts import Signer
+    from panel_firewall.firewall.simulation import (
+        generate_scenarios,
+        load_scenarios,
+        simulate,
+    )
+    if not a.policy:
+        raise FirewallError('simulate requires --policy')
+    policy = load_policy(a.policy)
+    signer = Signer.load(a.key or (policy.raw.get('receipts') or {}).get('key_path'))
+    if a.generate is not None:
+        if a.scenario_file:
+            raise FirewallError('provide a scenario file or --generate, not both')
+        data = generate_scenarios(policy, a.generate)
+        scenario_out = a.scenarios_out or str(Path(a.policy).with_suffix('.scenarios.yaml'))
+        from panel_firewall.firewall.artifacts import write_signed
+        text = yaml.safe_dump(data, sort_keys=False)
+        from panel_firewall.firewall.types import sha256_hex
+        write_signed(str(scenario_out) + '.receipt.json', 'generated_scenarios', {'scenarios': data, 'output_sha256': sha256_hex(text)}, signer, policy.sha256)
+        Path(scenario_out).write_text(text)
+    elif a.scenario_file:
+        data = load_scenarios(a.scenario_file)
+    else:
+        raise FirewallError('simulate needs a scenario file or --generate N')
+    signed = simulate(policy, data, signer)
+    output = a.out or str(Path(a.scenario_file or a.policy).with_suffix('.simulation.json'))
+    Path(output).write_text(json.dumps(signed, indent=2) + '\n')
+    report = signed['report']
+    print(f"Total scenarios: {report['total']}\nPassed: {report['passed']}\nFailed: {report['failed']}")
+    for result in report['scenarios']:
+        if not result['passed']:
+            print(f"FAIL {result['name']}: expected {result['expected_outcome']}, actual {result['actual_outcome']}; rule: {'; '.join(result['rule_triggered'])}")
+    print(f"Signed results: {output}")
+    return 1 if report['failed'] else 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="usepanel", description="Action firewall for AI agents")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -390,6 +479,7 @@ def main(argv=None) -> int:
     p.add_argument("--who"); p.set_defaults(fn=cmd_ui)
     p = sub.add_parser("verify-receipt", help="check a receipt's signature and hashes")
     p.add_argument("file"); p.add_argument("--pubkey", required=True, help="public key (.pub) or private key file")
+    p.add_argument("--artifact-file", help="verify a discovered policy or generated scenario file against its signed hash")
     p.add_argument("--policy", help="policy file to compare against the receipt's policy hash"); p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("verify-chain", help="check the ledger's receipt chain (deleted/edited/reordered receipts)")
     common(p); p.add_argument("--pubkey"); p.add_argument("--expect-head"); p.add_argument("--expect-count", type=int)
@@ -431,6 +521,7 @@ def main(argv=None) -> int:
     p.add_argument("upstream", nargs=argparse.REMAINDER, help="-- <upstream command>"); p.set_defaults(fn=cmd_init)
     p = sub.add_parser("proxy", help="wrap an existing MCP server: usepanel proxy --policy p.yaml -- <upstream cmd>")
     common(p); p.add_argument("--key"); p.add_argument("--session", default="default")
+    p.add_argument("--capture-state", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--shadow", action="store_true", help="evaluate everything and log what WOULD be blocked/held, but let actions run")
     cloud_flags(p)
     p.add_argument("upstream", nargs=argparse.REMAINDER); p.set_defaults(fn=cmd_proxy)
@@ -444,7 +535,17 @@ def main(argv=None) -> int:
     p.add_argument("upstream", nargs=argparse.REMAINDER, help="-- <upstream command> (optional: checks it is installed)"); p.set_defaults(fn=cmd_doctor)
     p = sub.add_parser("serve", help="serve the policy's native connectors (sqlite/stripe/shopify) as an MCP server")
     common(p); p.add_argument("--key"); p.add_argument("--session", default="default")
+    p.add_argument("--capture-state", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--shadow", action="store_true", help="shadow mode (see proxy --shadow)"); cloud_flags(p); p.set_defaults(fn=cmd_serve)
+    p = sub.add_parser("rollback", help="review and confirm a compensating transaction")
+    p.add_argument("--policy", required=True); p.add_argument("--ledger"); p.add_argument("transaction_id"); p.add_argument("--key"); p.add_argument("--pin-file"); p.add_argument("--who")
+    p.set_defaults(fn=cmd_rollback)
+    p = sub.add_parser("discover", help="extract deterministic policy rules from business documents")
+    p.add_argument("documents", nargs="+"); p.add_argument("--policy"); p.add_argument("--out"); p.add_argument("--key")
+    p.set_defaults(fn=cmd_discover)
+    p = sub.add_parser("simulate", help="run offline scenarios against the current policy")
+    p.add_argument("scenario_file", nargs="?"); p.add_argument("--policy", required=True); p.add_argument("--key"); p.add_argument("--out")
+    p.add_argument("--generate", type=int); p.add_argument("--scenarios-out"); p.set_defaults(fn=cmd_simulate)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)

@@ -57,9 +57,9 @@ def native_connectors(policy: Policy) -> list:
 
 
 def build_firewall(policy_path: str, ledger: str | None = None, key: str | None = None, connectors: list | None = None,
-                   mode: str | None = None, consent_wait: float | None = None) -> Firewall:
+                   mode: str | None = None, consent_wait: float | None = None, capture_state: bool | None = None) -> Firewall:
     pol = load_policy(policy_path)
     signer = Signer.load(key or (pol.raw.get("receipts") or {}).get("key_path"))   # refuses to start without a key
     conns = connectors if connectors is not None else native_connectors(pol)
-    return Firewall(pol, Ledger(ledger_path(pol, ledger)), signer, conns, mode=mode,
+    return Firewall(pol, Ledger(ledger_path(pol, ledger)), signer, conns, mode=mode, capture_state=capture_state,
                     consent_wait=consent_wait if consent_wait is not None else float(pol.raw.get("consent_wait_seconds", 0)))

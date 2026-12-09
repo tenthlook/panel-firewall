@@ -59,10 +59,10 @@ from panel_firewall.firewall.types import (
 
 SQL_KINDS = {"select", "insert", "update", "delete"}
 OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "in", "contains", "matches")
-RULE_KEYS = {"allowed", "risk", "required_fields", "amount_field", "max_amount", "consent_over_amount", "max_rows",
+RULE_KEYS = {"require_consent","taint", "effects", "allowed", "risk", "required_fields", "amount_field", "max_amount", "consent_over_amount", "max_rows",
              "consent_over_rows", "protected", "consent_if", "block_if", "rate_limit", "max_total_amount", "sql",
              "path_args", "allowed_roots", "sql_arg", "note", "duplicate_guard", "consent_sql_kinds", "entity_velocity"}
-TOP_KEYS = {"version", "name", "mode", "reviewed", "receipts", "actions", "sql", "consent_wait_seconds", "database",
+TOP_KEYS = {"rollback","transactions","capture_state", "version", "name", "mode", "reviewed", "receipts", "actions", "sql", "consent_wait_seconds", "database",
             "session", "ledger", "connectors", "enforce_mode", "circuit_breaker", "max_total_outflow", "telemetry", "anomaly"}
 
 
@@ -101,6 +101,20 @@ def parse_policy(raw: dict, sha: str = "") -> Policy:
     unknown = set(raw) - TOP_KEYS
     if unknown:
         raise FirewallError(f"policy: unknown top-level keys {sorted(unknown)}")
+    if "capture_state" in raw and not isinstance(raw["capture_state"], bool):
+        raise FirewallError("capture_state must be a boolean")
+    if "rollback" in raw:
+        from panel_firewall.firewall.rollback import validate_config
+        validate_config(raw["rollback"])
+    transactions = raw.get("transactions", {})
+    if not isinstance(transactions, dict) or set(transactions) - {"window_seconds", "related_services"}:
+        raise FirewallError("transactions: expected window_seconds and related_services")
+    window = transactions.get("window_seconds", 60)
+    if isinstance(window, bool) or not isinstance(window, (int, float)) or not math.isfinite(window) or window <= 0:
+        raise FirewallError("transactions.window_seconds must be positive and finite")
+    groups = transactions.get("related_services", [])
+    if not isinstance(groups, list) or any(not isinstance(g, list) or not g or any(not isinstance(s, str) or not s for s in g) for g in groups):
+        raise FirewallError("transactions.related_services must be lists of service names")
     mode = raw.get("mode", "approval")
     if mode not in MODES:
         raise FirewallError(f"policy: mode must be one of {MODES}")
@@ -112,9 +126,15 @@ def parse_policy(raw: dict, sha: str = "") -> Policy:
     for name, rule in actions.items():
         if not isinstance(rule, dict):
             raise FirewallError(f"policy: actions.{name} must be a mapping")
+        if "require_consent" in rule and not isinstance(rule["require_consent"], bool):
+            raise FirewallError(f"policy: actions.{name}.require_consent must be a boolean")
         bad = set(rule) - RULE_KEYS
         if bad:  # a typo like max_ammount must not silently disable a cap
             raise FirewallError(f"policy: actions.{name}: unknown keys {sorted(bad)}")
+        if "taint" in rule and rule["taint"] != "untrusted":
+            raise FirewallError(f"policy: actions.{name}.taint must be 'untrusted'")
+        if "effects" in rule and not (isinstance(rule["effects"], list) and set(rule["effects"]) <= {"privilege_escalation", "pii_read", "egress"}):
+            raise FirewallError(f"policy: actions.{name}.effects must be a list drawn from privilege_escalation, pii_read, egress")
         for k in ("max_amount", "consent_over_amount", "max_rows", "consent_over_rows"):
             if k in rule and (isinstance(rule[k], bool) or not isinstance(rule[k], (int, float))
                               or not math.isfinite(rule[k]) or rule[k] < 0):
@@ -297,6 +317,8 @@ def evaluate(action: Action, rule: dict | None, facts: dict, state: LedgerState,
         total = sum(a or 0 for ts, a in _window(state, mt) if ts > now - mt["per_seconds"])
         if total + amount > mt["amount"]:
             blocks.append(f"cumulative {total + amount:g} in {mt['per_seconds']:g}s would exceed {mt['amount']:g}")
+    if rule.get("require_consent"):
+        consent.append("policy requires human approval")
     blocks += facts.get("block_reasons", [])
     consent += facts.get("consent_reasons", [])
     if blocks:
