@@ -342,7 +342,7 @@ def _when(v):
     try:
         return float(v)
     except ValueError:
-        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        d = datetime.fromisoformat(v)
         return (d if d.tzinfo else d.replace(tzinfo=UTC)).timestamp()
 
 
