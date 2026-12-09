@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "panel-firewall"
 version = "0.4.0"
-description = "Panel checks what an AI agent says and what it does: an action firewall (MCP proxy, deterministic policy, consent, idempotency, signed receipts) and a support-bot guard."
+description = "Panel checks what an AI agent says and what it does: an action firewall (MCP proxy, deterministic policy decisions, optional hold-only anomaly layer, consent, idempotency, signed receipts) and a support-bot guard."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"          # SPDX; matches LICENSE

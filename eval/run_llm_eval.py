@@ -1,6 +1,5 @@
 """LLM-agent arm of the Panel evaluation (see results/prereg_llm_addendum.md). A model chooses the tool calls from the task prompt and
-tool schemas, with and without Panel, in the same sandbox as eval/run_eval.py (imported, not modified). No model is in Panel's verdict
-path; the model is only the agent under test. The API key is read from ~/.config/panel/openai.env and never printed or stored.
+tool schemas, with and without Panel, in the same sandbox as eval/run_eval.py (imported, not modified). The policy verdict is deterministic code (no model; the optional statistical anomaly layer is off in this eval); the model is only the agent under test. The API key is read from ~/.config/panel/openai.env and never printed or stored.
 Usage: python eval/run_llm_eval.py --model gpt-4.1 --samples 3 --out results/llm [--ids S01,S04] [--budget 9]
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""`usepanel tighten`: repeat observe -> suggest -> test until no rule can improve the catch rate without a false positive. No model anywhere.
+"""`usepanel tighten`: repeat observe -> suggest -> test until no rule can improve the catch rate without a false positive. Offline and reproducible; it only proposes tighter rules and uses the statistical anomaly flags as input (see anomaly.py).
 
 One round:
   1. take the last N (default 500) requested actions from the ledger and label them (below)

@@ -1,7 +1,7 @@
 # Panel: checks what an agent says and what it does
 
 An agent can go wrong in two ways: it **does** something it should not (a refund over the limit, a `DELETE` without a `WHERE`, the same charge twice), or it **says** something that is not true ("I've refunded you" when nothing was refunded).
-Panel is two layers that check both, with deterministic code and **no model in any verdict**.
+Panel is two layers that check both. The policy decision is deterministic and reproducible: the same action, against the same policy version, with the same transaction state, always produces the same decision. There is a separate, optional, off-by-default anomaly layer (`panel_firewall/firewall/anomaly.py`, enabled by the top-level `anomaly:` policy key) that is statistical (percentiles and z-scores over past traffic). It can only move a decision toward more restriction (allow to needs_consent); it can never grant anything the deterministic engine would have blocked or held.
 
 | Layer | Checks | Sits between | Start here |
 |---|---|---|---|

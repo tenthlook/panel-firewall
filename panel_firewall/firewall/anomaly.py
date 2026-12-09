@@ -1,4 +1,10 @@
-"""Shadow-traffic baselines and a deterministic anomaly detector. Percentiles and z-scores only: no model anywhere.
+"""Shadow-traffic baselines and an anomaly detector. This is the ONLY statistical component in the enforcement path.
+
+The policy decision itself (policy.evaluate) is deterministic: same action + same policy version + same transaction state -> same decision.
+This module is separate, optional and OFF BY DEFAULT: it runs only when the policy has a top-level `anomaly:` key (see settings()). It uses
+percentiles and z-scores over stored baselines (no language model, no embedding). It can only move a decision toward more restriction
+(allow -> needs_consent, and only when `anomaly.hold_severity` is set in enforce mode); it never blocks and never grants anything the
+deterministic engine blocked or held. Given the same stored baselines it is itself reproducible; the baselines are what change over time.
 
 Opt in with a top-level policy key:
 

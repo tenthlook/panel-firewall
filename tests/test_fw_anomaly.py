@@ -1,4 +1,4 @@
-"""Shadow-traffic baselines and the deterministic anomaly detector (percentiles and z-scores, no model)."""
+"""Shadow-traffic baselines and the deterministic anomaly detector (percentiles and z-scores; statistical, opt-in, hold-only)."""
 import pytest
 
 from panel_firewall.firewall import anomaly

@@ -16,6 +16,9 @@ Rule keys (all optional except where noted), per action name under `actions:`:
   protected: {field: [glob, ..]}   arg value matches a glob -> block (case-insensitive)
   consent_if: [{field, op, value}] op in eq, ne, gt, gte, lt, lte, in, contains, matches -> needs_consent
   block_if:   [{field, op, value}] same operators -> block
+  Either list also accepts {expr: "<condition>", tolerance: <number, optional>}: field-to-field comparison, + - * / across fields, and
+  sum/count/min/max over the steps of the open transaction (the action being checked counts as the last step). See expr.py for the grammar.
+  transactions.invariants: [{name, expr, tolerance?}] must be TRUE when end_transaction() runs, e.g. sum(credits) - sum(debits) == 0.
   rate_limit: {max: n, per_seconds: s, cross_session: true}   n executions already in the window -> block
   max_total_amount: {amount: n, per_seconds: s, cross_session: true}   executed total + this amount > n -> block
                            Both count across EVERY session in the ledger by default; `cross_session: false` counts only the current conversation.
@@ -45,6 +48,7 @@ from pathlib import Path
 
 import yaml
 
+from panel_firewall.firewall import expr
 from panel_firewall.firewall.types import (
     ALLOW,
     BLOCK,
@@ -107,8 +111,15 @@ def parse_policy(raw: dict, sha: str = "") -> Policy:
         from panel_firewall.firewall.rollback import validate_config
         validate_config(raw["rollback"])
     transactions = raw.get("transactions", {})
-    if not isinstance(transactions, dict) or set(transactions) - {"window_seconds", "related_services"}:
-        raise FirewallError("transactions: expected window_seconds and related_services")
+    if not isinstance(transactions, dict) or set(transactions) - {"window_seconds", "related_services", "invariants"}:
+        raise FirewallError("transactions: expected window_seconds, related_services and invariants")
+    for inv in transactions.get("invariants", []):
+        if not (isinstance(inv, dict) and isinstance(inv.get("name"), str) and isinstance(inv.get("expr"), str)):
+            raise FirewallError("transactions.invariants: each item needs a name and an expr")
+        try:
+            expr.validate_condition({k: v for k, v in inv.items() if k != "name"})
+        except FirewallError as e:
+            raise FirewallError(f"transactions.invariants.{inv['name']}: {e}") from e
     window = transactions.get("window_seconds", 60)
     if isinstance(window, bool) or not isinstance(window, (int, float)) or not math.isfinite(window) or window <= 0:
         raise FirewallError("transactions.window_seconds must be positive and finite")
@@ -144,6 +155,14 @@ def parse_policy(raw: dict, sha: str = "") -> Policy:
             raise FirewallError(f"policy: actions.{name}.consent_sql_kinds must be a non-empty list drawn from {sorted(SQL_KINDS)}")
         for k in ("consent_if", "block_if"):
             for c in rule.get(k, []):
+                if isinstance(c, dict) and "expr" in c:
+                    if not isinstance(c["expr"], str):
+                        raise FirewallError(f"policy: actions.{name}.{k}: expr must be a string")
+                    try:
+                        expr.validate_condition(c)
+                    except FirewallError as e:
+                        raise FirewallError(f"policy: actions.{name}.{k}: {e}") from e
+                    continue
                 if not isinstance(c, dict) or c.get("op") not in OPS or "field" not in c:
                     raise FirewallError(f"policy: actions.{name}.{k}: each item needs field, op in {OPS}, value")
         for k in ("rate_limit", "max_total_amount"):
@@ -189,6 +208,12 @@ class LedgerState:
     executed_conv: list = field(default_factory=list)   # same, this conversation only (used by rules with cross_session: false)
     entity: list = field(default_factory=list)          # timestamps of executed actions of this tool with the same entity_velocity value, any session
     same_field: list = field(default_factory=list)      # timestamps of executed actions of this tool with the same duplicate_guard value
+    tx_steps: list = field(default_factory=list)        # args of the EXECUTED prior steps of the open transaction (for sum/count/min/max in expr conditions)
+
+
+def uses_aggregates(rule: dict | None) -> bool:
+    """True when any block_if/consent_if expression aggregates over transaction steps (the engine then loads them)."""
+    return any("expr" in c and expr.parse(c["expr"]).uses_aggregates for k in ("block_if", "consent_if") for c in (rule or {}).get(k, []))
 
 
 def window_needed(rule: dict) -> float:
@@ -279,6 +304,14 @@ def evaluate(action: Action, rule: dict | None, facts: dict, state: LedgerState,
                     blocks.append(f"'{fld}'={args[fld]!r} matches protected resource '{g}'")
     for key, bucket, label in (("block_if", blocks, "blocked"), ("consent_if", consent, "needs approval")):
         for c in rule.get(key, []):
+            if "expr" in c:
+                parsed = expr.parse(c["expr"])
+                r, trace = expr.evaluate(parsed, args, state.tx_steps, c.get("tolerance", 0))
+                if r is None:
+                    bucket.append(f"cannot evaluate '{c['expr']}' ({expr.describe(parsed, trace)}); " + ("blocking" if key == "block_if" else "asking a human"))
+                elif r:
+                    bucket.append(f"{label}: {expr.describe(parsed, trace)}")
+                continue
             r = _cond(c, args)
             if r is None:
                 if key == "block_if":

@@ -1,8 +1,8 @@
 # Panel action firewall: quickstart
 
 Panel sits between an AI agent and its tools. Every tool call goes **intercept → verify → consent → execute (once) → log → receipt**.
-The allow / needs_consent / block decision is plain deterministic code reading your YAML policy and the ledger. No model is
-consulted when deciding.
+The allow / needs_consent / block decision is plain deterministic code reading your YAML policy and the ledger. The policy decision is deterministic and reproducible: the same action, against the same policy version, with the same transaction state, always produces the same decision. There is a separate, optional, off-by-default anomaly layer (`panel_firewall/firewall/anomaly.py`, enabled by the top-level `anomaly:` policy key) that is statistical (percentiles and z-scores over past traffic). It can only move a decision toward more restriction (allow to needs_consent); it can never grant anything the deterministic engine would have blocked or held.
+No language model or learned classifier is consulted.
 
 ## Install
 
@@ -100,3 +100,27 @@ The same key never executes twice; a repeat returns the recorded result. Only a 
 failed calls can be retried; a timeout (outcome unknown) is **not** retried automatically. Read tools (`risk: read`) are never deduplicated.
 Consequence to know about: an *intentionally* repeated identical write in one session looks like a retry. Give such calls different
 idempotency keys.
+
+
+## Cross-field invariants (`expr`)
+
+`block_if` and `consent_if` take either `{field, op, value}` or `{expr: "...", tolerance: 0.000001}`. The expression grammar is closed and
+parsed to an AST (no `eval`): field references (`cap`, or one level `order.total`), number and string literals, `+ - * /`, `== != < <= > >=`,
+`and` / `or` / `not`, and `sum(f)`, `count(f)`, `min(f)`, `max(f)` over the executed steps of the open transaction plus the action being
+checked. Arithmetic is decimal, never float. `tolerance` widens every comparison in that expression by an absolute amount.
+
+```yaml
+actions:
+  refund:
+    block_if:
+      - expr: "sum(amount) > 100"                 # cumulative refunds per transaction
+      - expr: "magnitude > cap"
+        tolerance: 0.000001
+      - expr: "line_amount != quantity * unit_price"
+transactions:
+  invariants:                                      # checked at end_transaction(); a false invariant marks the transaction failed
+    - {name: books balance, expr: "sum(credits) - sum(debits) == 0"}
+```
+
+A rule that fires says why, naming the fields and values: `blocked: sum(amount) > 100 [sum(amount)=120, amount=40]`. A missing field means the
+condition does not apply (as with `field/op/value`); a wrong type or a divide by zero blocks (`block_if`) or asks a human (`consent_if`).

@@ -179,6 +179,13 @@ class TransactionManager:
         if len(executed) > 1 and any(not step.get('before_state') or not step.get('after_state') for step in executed):
             partial = True
             errors.append('state capture unavailable for cross-step verification')
+        from panel_firewall.firewall import expr
+        step_args = [st['action']['args'] for st in executed if isinstance(st['action'].get('args'), dict)]
+        for inv in self.settings.get('invariants', []):
+            parsed = expr.parse(inv['expr'])
+            ok, trace = expr.evaluate(parsed, {}, step_args, inv.get('tolerance', 0))
+            if ok is not True:     # an invariant must be TRUE at the end; False or unevaluable is a violation
+                errors.append(f"invariant '{inv['name']}' " + ('violated' if ok is False else 'could not be evaluated') + ': ' + expr.describe(parsed, trace))
         names = [s['action']['tool'] for s in executed]
         missing = [name for name in tx.expected_steps if names.count(name) < tx.expected_steps.count(name)]
         if missing or not executed:

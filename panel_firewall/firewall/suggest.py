@@ -1,4 +1,4 @@
-"""`usepanel suggest`: policy rule suggestions from observed traffic. Templated YAML computed from percentiles and counts; no model.
+"""`usepanel suggest`: policy rule suggestions from observed traffic. Templated YAML computed from percentiles and counts (statistics over observed traffic; no language model). Suggestions only; a human must accept them.
 
 Panel NEVER activates a suggestion. The review step writes accepted rules to a separate proposal file (`<policy>.suggested.yaml`) that a human
 diffs, reviews and deploys by hand; the live policy file is not touched.

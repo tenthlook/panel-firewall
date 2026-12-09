@@ -166,6 +166,8 @@ def generate_scenarios(policy, count):
             base[af] = 0
         for kind in ('block_if', 'consent_if'):
             for cond in rule.get(kind, []):
+                if 'expr' in cond:
+                    continue
                 try:
                     _, no = _condition_values(cond)
                     base[cond['field']] = no
@@ -212,6 +214,9 @@ def generate_scenarios(policy, count):
                                   'expected_outcome': expected if trigger else baseline, 'target_rule': key})
         for kind, expected in (('block_if', 'block'), ('consent_if', ask)):
             for cond in rule.get(kind, []):
+                if 'expr' in cond:
+                    notes.append(f"{tool}: {kind} expression {cond['expr']!r} is not auto-generated; add a scenario for it")
+                    continue
                 try:
                     yes, no = _condition_values(cond)
                     add(kind + ':' + cond['field'], {**base, cond['field']: yes}, {**base, cond['field']: no}, expected)

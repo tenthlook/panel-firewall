@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- **Learning loop (observe -> suggest -> human approves -> enforce; no model in any verdict):**
+- **Cross-field invariants:** `expr` conditions in `block_if` / `consent_if` (field-to-field, arithmetic, `sum/count/min/max` over open-transaction steps, decimal arithmetic, closed grammar, no eval) and `transactions.invariants` checked at `end_transaction()`.
+- **Determinism claim made precise:** the policy decision is deterministic; the optional, off-by-default `anomaly:` layer is statistical and hold-only.
+
+- **Learning loop (observe -> suggest -> human approves -> enforce; the optional `anomaly:` layer is statistical, off by default, and can only hold, never grant):**
   - `anomaly:` policy block + `anomaly.py`: per-tool baselines (amount percentiles, argument shapes, call rate, tool sequence, timing) in a `baselines` table, updated on every executed action; actions outside the baseline are logged as `anomaly` ledger events with a 0..1 severity (z-scores and percentiles). In enforce mode `hold_severity` turns a flag into a HOLD (needs consent), never a block; shadow mode only logs. `usepanel baseline [--rebuild]`.
   - `usepanel suggest --from-shadow --since 7d`: templated rule suggestions (max_amount, rate_limit, entity_velocity, consent_sql_kinds) from observed traffic. Accepted rules go to `<policy>.suggested.yaml`; the live policy is never edited.
   - `learned_patterns` table + `usepanel learn`: mark patterns real threat / false positive. Threats become suggestions; false positives raise that tool's anomaly threshold. Policy rules are never loosened automatically.
