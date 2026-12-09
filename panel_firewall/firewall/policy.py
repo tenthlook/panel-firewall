@@ -78,6 +78,7 @@ class Policy:
     raw: dict
     sha256: str
     path: str = ""
+    text: str = ""          # the exact policy text that sha256 covers (stored in the ledger so a past policy can be shown verbatim)
 
     @property
     def enforce_mode(self) -> str:
@@ -96,6 +97,7 @@ def load_policy(path: str | Path) -> Policy:
         raise FirewallError(f"policy {p}: not valid YAML: {e}") from e
     pol = parse_policy(raw, sha256_hex(text))
     pol.path = str(p)
+    pol.text = text.decode("utf-8", "replace")
     return pol
 
 

@@ -138,3 +138,17 @@ usepanel verify-log --ledger panel.db --pubkey ... --checkpoint cp.json         
 ```
 
 Without a checkpoint, deleting the newest receipts leaves a shorter valid chain; that is a property of any hash chain, which is why the signed checkpoint exists.
+
+## Bi-temporal policy records and state captures
+
+Auditors need what a control looked like *then*. The ledger keeps every policy that was ever in force (`policy_versions`, append-only) with two times:
+**valid time** (`valid_from`, when it was in force in the real world) and **transaction time** (`recorded_at`, when the ledger learned of it). Every receipt's signed
+detail names the exact record (`policy: {sha256, version, valid_from, recorded_at}`), never "current policy". State captures carry `captured_at` (valid time); the
+ledger row time is their transaction time.
+
+```bash
+usepanel policy-at --ledger panel.db --at 2026-12-01T09:00:00Z        # the policy text in force then
+usepanel policy-at --ledger panel.db --sha <receipt's policy_sha256>  # the exact text a receipt was decided under
+usepanel policy-at --ledger panel.db --at ... --known-at ...          # ...as the ledger believed it at --known-at
+usepanel state-at  --ledger panel.db --at 2026-12-01T09:00:00Z        # latest captured state per entity as of then
+```

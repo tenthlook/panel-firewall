@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_key ON events(idem_key, seq);
 CREATE INDEX IF NOT EXISTS events_conv ON events(conversation_id, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS one_execution ON events(idem_key) WHERE event = 'executed';
+CREATE TABLE IF NOT EXISTS policy_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT NOT NULL, version TEXT NOT NULL, text TEXT NOT NULL,
+  valid_from REAL NOT NULL,     -- valid time: when this policy was in force in the real world
+  recorded_at REAL NOT NULL);   -- transaction time: when the ledger learned of it
+CREATE INDEX IF NOT EXISTS policy_versions_sha ON policy_versions(sha256, id);
+CREATE TRIGGER IF NOT EXISTS policy_versions_no_update BEFORE UPDATE ON policy_versions BEGIN SELECT RAISE(ABORT, 'policy records are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS policy_versions_no_delete BEFORE DELETE ON policy_versions BEGIN SELECT RAISE(ABORT, 'policy records are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
 """
@@ -75,6 +82,57 @@ class Ledger:
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
+
+    # ------------------------------------------------------------------ bi-temporal policy records
+    def record_policy(self, sha256: str, version: str, text: str, valid_from: float | None = None) -> dict:
+        """Append a policy record and return it. Records are never edited: a correction is a NEW row (same valid_from, later recorded_at),
+        and `policy_as_of(.., known_at=T)` shows what the ledger believed at T. When `valid_from` is None the policy came into force now."""
+        with self._lock:
+            now = self.clock()
+            vf = now if valid_from is None else float(valid_from)
+            cur = self._db.execute("INSERT INTO policy_versions(sha256, version, text, valid_from, recorded_at) VALUES (?,?,?,?,?)",
+                                   (sha256, version, text, vf, now))
+            return {"id": cur.lastrowid, "sha256": sha256, "version": version, "valid_from": vf, "recorded_at": now}
+
+    def latest_policy_record(self) -> dict | None:
+        """The most recently recorded policy (the one the ledger believes is in force now), or None."""
+        r = self._db.execute("SELECT id, sha256, version, valid_from, recorded_at FROM policy_versions ORDER BY id DESC LIMIT 1").fetchone()
+        return None if r is None else dict(zip(("id", "sha256", "version", "valid_from", "recorded_at"), r))
+
+    def policy_as_of(self, valid_at: float, known_at: float | None = None) -> dict | None:
+        """The policy text in force at real-world time `valid_at`, as the ledger knew it at `known_at` (default: now, i.e. current knowledge).
+        Picks the record with the latest valid_from <= valid_at, ties broken by the latest recorded_at."""
+        q = "SELECT id, sha256, version, text, valid_from, recorded_at FROM policy_versions WHERE valid_from <= ?"
+        a: list = [valid_at]
+        if known_at is not None:
+            q += " AND recorded_at <= ?"
+            a.append(known_at)
+        r = self._db.execute(q + " ORDER BY valid_from DESC, id DESC LIMIT 1", a).fetchone()
+        return None if r is None else dict(zip(("id", "sha256", "version", "text", "valid_from", "recorded_at"), r))
+
+    def policy_by_sha(self, sha256: str) -> dict | None:
+        r = self._db.execute("SELECT id, sha256, version, text, valid_from, recorded_at FROM policy_versions WHERE sha256=? ORDER BY id DESC LIMIT 1", (sha256,)).fetchone()
+        return None if r is None else dict(zip(("id", "sha256", "version", "text", "valid_from", "recorded_at"), r))
+
+    def state_as_of(self, valid_at: float, known_at: float | None = None, tool: str | None = None) -> dict:
+        """State captures only: for each entity, the newest captured state (an after_state) observed at or before `valid_at` that the ledger had
+        recorded by `known_at`. Entity = the first of order_id/payment_id/record_id/id in the action's args, else the tool name.
+        -> {entity: {"state", "valid_time", "recorded_at", "receipt_sha256"}}"""
+        from tenthlook_core import receipt as core
+        out: dict = {}
+        for e in self.events(limit=10**6):
+            if e["event"] != "receipt" or "receipt" not in e["data"]:
+                continue
+            d = e["data"]["detail"]
+            st = d.get("after_state") or {}
+            vt = st.get("captured_at")
+            if not st or vt is None or vt > valid_at or (known_at is not None and e["ts"] > known_at) or (tool and d.get("tool") != tool):
+                continue
+            args = d.get("action", {}).get("args", {})
+            ent = next((f"{k}={args[k]}" for k in ("order_id", "payment_id", "record_id", "id") if k in args), d.get("tool"))
+            if ent not in out or vt >= out[ent]["valid_time"]:
+                out[ent] = {"state": st, "valid_time": vt, "recorded_at": e["ts"], "receipt_sha256": core.receipt_hash(e["data"]["receipt"])}
+        return out
 
     def claim(self, idem_key: str, conversation_id: str, tool: str) -> tuple[str, dict | None]:
         """Atomically decide whether the caller may execute. Returns (outcome, prior):

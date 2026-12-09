@@ -336,6 +336,36 @@ def cmd_verify_log(a):
     return 0 if res.ok else 1
 
 
+def _when(v):
+    """epoch seconds or an ISO-8601 time (Z or offset; naive = UTC) -> epoch seconds."""
+    from datetime import UTC, datetime
+    try:
+        return float(v)
+    except ValueError:
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return (d if d.tzinfo else d.replace(tzinfo=UTC)).timestamp()
+
+
+def cmd_policy_at(a):
+    led = _ledger(a)
+    rec = led.policy_by_sha(a.sha) if a.sha else led.policy_as_of(_when(a.at) if a.at else time.time(), _when(a.known_at) if a.known_at else None)
+    if rec is None:
+        print("no policy record covers that time (the ledger recorded policies from the first receipt it wrote)", file=sys.stderr)
+        return 1
+    if a.json:
+        print(json.dumps(rec, indent=2))
+    else:
+        print(f"# policy {rec['sha256']}  version {rec['version']}  valid_from {rec['valid_from']}  recorded_at {rec['recorded_at']}")
+        print(rec["text"])
+    return 0
+
+
+def cmd_state_at(a):
+    out = _ledger(a).state_as_of(_when(a.at), _when(a.known_at) if a.known_at else None, a.tool)
+    print(json.dumps(out, indent=2))
+    return 0
+
+
 def cmd_checkpoint(a):
     from datetime import UTC, datetime
 
@@ -519,6 +549,10 @@ def main(argv=None) -> int:
     p = sub.add_parser("verify-log", help="walk the receipt chain; report valid, or the exact index where it breaks and why")
     common(p); p.add_argument("--pubkey"); p.add_argument("--checkpoint", help="signed checkpoint from `usepanel checkpoint` (detects removal of the newest receipts)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_verify_log)
+    p = sub.add_parser("policy-at", help="show the policy text in force at a past time (bi-temporal: --at = valid time, --known-at = what the ledger knew then), or by --sha from a receipt")
+    common(p); p.add_argument("--at"); p.add_argument("--known-at"); p.add_argument("--sha"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_policy_at)
+    p = sub.add_parser("state-at", help="captured state per entity as of a past time (valid time --at, optionally as known at --known-at)")
+    common(p); p.add_argument("--at", required=True); p.add_argument("--known-at"); p.add_argument("--tool"); p.set_defaults(fn=cmd_state_at)
     p = sub.add_parser("checkpoint", help="write a signed {count, head} checkpoint of the receipt chain to store elsewhere")
     common(p); p.add_argument("--key"); p.add_argument("--out", required=True); p.set_defaults(fn=cmd_checkpoint)
     p = sub.add_parser("export-receipts"); common(p); p.add_argument("--out", required=True)

@@ -28,6 +28,7 @@ from panel_firewall.firewall.types import (
     FirewallError,
     Result,
     Verdict,
+    canonical,
 )
 
 log = logging.getLogger("panel_firewall.firewall")
@@ -57,6 +58,7 @@ class Firewall:
         self.policy, self.ledger, self.signer, self.connectors = policy, ledger, signer, connectors
         self.mode = mode or policy.mode
         self.clock, self.consent_wait, self.sleep = clock, consent_wait, sleep
+        self._pol_ref = None
         self.capture_state = capture_state if capture_state is not None else policy.raw.get("capture_state", self.mode == "shadow")
         from panel_firewall.firewall.transactions import TransactionManager
         self.transactions = TransactionManager(self)
@@ -174,11 +176,24 @@ class Firewall:
         v = action.args.get(rule.get("amount_field", "amount")) if isinstance(action.args, dict) else None
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
+    def _policy_ref(self) -> dict:
+        """The ledger's record of the policy in force RIGHT NOW (recorded on first use, and again whenever the active policy content changes,
+        e.g. a cloud sync). Signed into every receipt's detail, so a receipt names the exact version, never "current policy"."""
+        pol = self.policy
+        ref = self._pol_ref
+        if ref is None or ref["sha256"] != pol.sha256:
+            ref = self.ledger.latest_policy_record()
+            if ref is None or ref["sha256"] != pol.sha256:       # first use, or the policy content changed (also A -> B -> A)
+                ref = self.ledger.record_policy(pol.sha256, pol.version, pol.text or canonical(pol.raw))
+            self._pol_ref = ref
+        return {k: ref[k] for k in ("sha256", "version", "valid_from", "recorded_at")}
+
     def _receipt(self, action: Action, key: str, verdict: Verdict, outcome: str, result_id, approved_by=None, extra=(), before_state=None, after_state=None) -> dict | None:
         try:
             ts = self.clock()
+            pref = self._policy_ref()
             return self.ledger.append_receipt(key, action.conversation_id, action.tool, lambda prev: make_receipt(
-                self.signer, action, key, self.policy.sha256, self.policy.version, verdict, outcome, result_id, ts, approved_by, prev, extra, before_state, after_state, self.transactions.current.get()))
+                self.signer, action, key, self.policy.sha256, self.policy.version, verdict, outcome, result_id, ts, approved_by, prev, extra, before_state, after_state, self.transactions.current.get(), pref))
         except Exception as e:  # the action already happened or was refused; a missing receipt must be visible
             log.error("could not write receipt for %s: %s", key, type(e).__name__)
             return None
@@ -352,11 +367,11 @@ class Firewall:
 
     def _capture_before(self, conn, action):
         from panel_firewall.firewall.state_capture import capture_state
-        return capture_state(conn, action.tool, action.args) if self.capture_state else {}
+        return {**capture_state(conn, action.tool, action.args), "captured_at": self.clock()} if self.capture_state else {}
 
     def _capture_after(self, conn, action, result):
         from panel_firewall.firewall.state_capture import capture_result
-        return capture_result(conn, action.tool, result) if self.capture_state else {}
+        return {**capture_result(conn, action.tool, result), "captured_at": self.clock()} if self.capture_state else {}
 
     def _execute_read(self, action: Action, key: str, sha: str, conn: Connector, v: Verdict, rv: Verdict | None = None,
                       extra=()) -> Outcome:
