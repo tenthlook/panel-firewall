@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tenthlook/panel-firewall/spec/checkpoint.schema.json",
+  "title": "Panel chain checkpoint, version 1",
+  "description": "A signed {count, head} of a receipt log. Kept outside the log's host, it makes deletion of the newest receipts detectable.",
+  "type": "object", "additionalProperties": false,
+  "required": ["type", "version", "count", "head", "created", "pubkey", "signature"],
+  "properties": {
+    "type": { "const": "panel.chain-checkpoint" }, "version": { "const": 1 },
+    "count": { "type": "integer", "minimum": 0 },
+    "head": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "receipt_hash of receipt number `count`; 64 zeros when count is 0" },
+    "created": { "type": "string", "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$" },
+    "pubkey": { "type": "string" },
+    "signature": { "type": "string", "description": "Ed25519 over the canonical JSON of the other fields" }
+  }
+}

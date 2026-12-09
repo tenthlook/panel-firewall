@@ -366,6 +366,14 @@ def cmd_state_at(a):
     return 0
 
 
+def cmd_export_evidence(a):
+    from panel_firewall.firewall import evidence
+    rows, meta = evidence.build_rows(_ledger(a), _when(a.since) if a.since else None, _when(a.until) if a.until else None)
+    Path(a.out).write_text(evidence.to_json(rows, meta) if a.format == "json" else evidence.to_csv(rows, meta))
+    print(f"wrote {len(rows)} evidence rows to {a.out} (chain {'valid' if meta['chain_valid'] else 'BROKEN: ' + str(meta['chain_reason'])})")
+    return 0 if meta["chain_valid"] else 1
+
+
 def cmd_checkpoint(a):
     from datetime import UTC, datetime
 
@@ -384,6 +392,8 @@ def cmd_export(a):
         from panel_firewall.firewall.scrub import scrub
         out = [dict(scrub(r), scrubbed=True) for r in out]       # signatures and the chain no longer verify on a scrubbed copy
     Path(a.out).write_text(json.dumps(out, indent=2))
+    if getattr(a, "details_out", None):
+        Path(a.details_out).write_text(json.dumps(_ledger(a).receipt_details(), indent=2, default=str))     # parallel array: lets a verifier recompute trace_sha256
     print(f"wrote {len(out)} receipts to {a.out}")
     return 0
 
@@ -553,9 +563,13 @@ def main(argv=None) -> int:
     common(p); p.add_argument("--at"); p.add_argument("--known-at"); p.add_argument("--sha"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_policy_at)
     p = sub.add_parser("state-at", help="captured state per entity as of a past time (valid time --at, optionally as known at --known-at)")
     common(p); p.add_argument("--at", required=True); p.add_argument("--known-at"); p.add_argument("--tool"); p.set_defaults(fn=cmd_state_at)
+    p = sub.add_parser("export-evidence", help="audit evidence: receipts mapped to privileged access, change approval and logging/monitoring controls")
+    common(p); p.add_argument("--out", required=True); p.add_argument("--format", choices=("csv", "json"), default="csv")
+    p.add_argument("--since"); p.add_argument("--until"); p.set_defaults(fn=cmd_export_evidence)
     p = sub.add_parser("checkpoint", help="write a signed {count, head} checkpoint of the receipt chain to store elsewhere")
     common(p); p.add_argument("--key"); p.add_argument("--out", required=True); p.set_defaults(fn=cmd_checkpoint)
     p = sub.add_parser("export-receipts"); common(p); p.add_argument("--out", required=True)
+    p.add_argument("--details-out", help="also write the detail records (parallel to the receipts) so trace_sha256 can be re-checked")
     p.add_argument("--scrub", action="store_true", help="mask emails/phones/cards/keys in the reasons (the copy will no longer verify)")
     p.set_defaults(fn=cmd_export)
     p = sub.add_parser("report", help="shadow mode: what would have been blocked or held, by rule")

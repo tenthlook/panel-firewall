@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tenthlook/panel-firewall/spec/detail.schema.json",
+  "title": "Panel receipt detail record, version 1",
+  "description": "The record a receipt's trace_sha256 commits to. Distributed beside the receipt, not inside it. Extra keys are allowed; the hash covers all of them.",
+  "type": "object",
+  "required": ["tool", "action", "idempotency_key", "policy_version", "outcome", "timestamp"],
+  "properties": {
+    "tool": { "type": "string" },
+    "action": { "type": "object", "required": ["tool", "args"], "properties": { "tool": { "type": "string" }, "args": {} } },
+    "conversation_id": { "type": "string" },
+    "idempotency_key": { "type": "string" },
+    "policy_version": { "type": "string", "description": "the author's label for the policy; policy.sha256 is the exact reference" },
+    "policy": {
+      "type": "object", "required": ["sha256", "version", "valid_from", "recorded_at"],
+      "description": "The exact policy record in force at decision time. valid_from = valid time (in force in the real world); recorded_at = transaction time (when the ledger recorded it). Both are Unix seconds.",
+      "properties": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "version": { "type": "string" }, "valid_from": { "type": "number" }, "recorded_at": { "type": "number" } }
+    },
+    "outcome": { "type": "string" },
+    "result_id": { "type": ["string", "null"] },
+    "approved_by": { "type": ["string", "null"] },
+    "timestamp": { "type": "number", "description": "Unix seconds (valid time of the decision)" },
+    "transaction_id": { "type": "string" },
+    "before_state": { "type": "object" },
+    "after_state": { "type": "object", "description": "when present, captured_at is the valid time of the capture (Unix seconds)" }
+  }
+}
