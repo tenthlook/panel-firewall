@@ -4,5 +4,5 @@
   (https://creativecommons.org/licenses/by/4.0/). Implement it, fork it, print it; keep the attribution.
 * `panel_verify.py` and the test vectors are licensed under the **MIT** licence of the repository (see ../LICENSE).
 
-Not covered, not included, and not licensed by this directory: the rollback planner, per-connector inverse semantics and the policy
-compiler. The format is open so that other tools can read it; the engine that produces it is a separate matter.
+Not covered by this directory: the engine that produces receipts. The rollback planner is published elsewhere in this repository under its own MIT
+licence; the per-connector inverse semantics (what actually reverses an operation in a given system) are proprietary and are not part of this specification.

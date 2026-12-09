@@ -148,3 +148,31 @@ def test_latency_budget():
     per = (time.perf_counter() - t) / n * 1e6
     print(f"expr eval: {per:.1f} us/check")
     assert per < 500
+
+
+# ---- exact accumulators (replace re-reading the transaction's events on every check) -------------------------------------------
+def test_accumulators_equal_a_full_recompute_from_the_events_and_ignore_blocked_steps():
+    from decimal import Decimal
+    fw = tx_fw({"refund": {"block_if": [{"expr": "sum(amount) > 100 or max(amount) > 60 or count(amount) > 5"}]}})
+    fw.begin_transaction("acc")
+    for i, a in enumerate((10.10, 20.20, 30.30, 70, 5, 5, 5, 5)):
+        fw.handle(Action("refund", {"amount": a, "order_id": f"o{i}"}, "s"))
+    events = [e["data"] for e in fw.transactions._events("acc") if e["event"] == "transaction_attempt" and e["data"]["status"] == "executed"]
+    vals = [Decimal(repr(e["args"]["amount"])) for e in events]
+    acc = fw.ledger.tx_aggregates("acc", {"amount"})["amount"]
+    assert acc["n"] == len(vals) and acc["sum"] == sum(vals) and acc["min"] == min(vals) and acc["max"] == max(vals)
+    assert vals == [Decimal("10.1"), Decimal("20.2"), Decimal("30.3"), Decimal("5"), Decimal("5")]    # the 70 (max/sum) and the 6th..8th (count) were blocked
+    assert acc["sum"] == Decimal("70.6")
+
+
+def test_accumulator_is_atomic_with_the_step_and_survives_a_second_firewall_on_the_same_ledger(tmp_path):
+    from panel_firewall.firewall.ledger import Ledger
+    fw = tx_fw({"refund": {"block_if": [{"expr": "sum(amount) > 100"}]}})
+    fw.ledger = Ledger(tmp_path / "l.db")
+    fw.begin_transaction("t")
+    fw.handle(Action("refund", {"amount": 60, "order_id": "a"}, "s"))
+    fw2 = tx_fw({"refund": {"block_if": [{"expr": "sum(amount) > 100"}]}})
+    fw2.ledger = Ledger(tmp_path / "l.db")
+    fw2.transactions.boundary.set("t")
+    out = fw2.handle(Action("refund", {"amount": 60, "order_id": "b"}, "s"))
+    assert out.status == "blocked" and "sum(amount)=120" in out.verdict.reasons[0]

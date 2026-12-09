@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_key ON events(idem_key, seq);
 CREATE INDEX IF NOT EXISTS events_conv ON events(conversation_id, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS one_execution ON events(idem_key) WHERE event = 'executed';
+CREATE TABLE IF NOT EXISTS tx_accumulators (   -- running aggregates per open transaction: exact (Decimal text), updated in the SAME write as the step
+  txid TEXT NOT NULL, field TEXT NOT NULL, n INTEGER NOT NULL, sum TEXT NOT NULL, min TEXT, max TEXT, bad INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (txid, field));
 CREATE TABLE IF NOT EXISTS policy_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT NOT NULL, version TEXT NOT NULL, text TEXT NOT NULL,
   valid_from REAL NOT NULL,     -- valid time: when this policy was in force in the real world
@@ -82,6 +85,44 @@ class Ledger:
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
+
+    def append_step(self, idem_key: str, conversation_id: str, tool: str, event: str, data: dict, txid: str, fields: set, executed: bool) -> int:
+        """Append a transaction step AND fold it into the transaction's running aggregates in one SQLite write transaction, so the accumulator
+        can never disagree with the events (no staleness, nothing to invalidate). Only executed steps are folded in."""
+        from decimal import Decimal
+
+        from panel_firewall.firewall.expr import to_decimal
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self._db.execute("INSERT INTO events(ts, idem_key, conversation_id, tool, event, data) VALUES (?,?,?,?,?,?)",
+                                       (self.clock(), idem_key, conversation_id, tool, event, canonical(data or {})))
+                args = data.get("args") if isinstance(data.get("args"), dict) else {}
+                for f in (fields if executed else ()):
+                    if f not in args or args[f] is None: continue
+                    d = to_decimal(args[f])
+                    row = self._db.execute("SELECT n, sum, min, max, bad FROM tx_accumulators WHERE txid=? AND field=?", (txid, f)).fetchone()
+                    if d is None:
+                        self._db.execute("INSERT INTO tx_accumulators(txid, field, n, sum, bad) VALUES (?,?,0,'0',1) ON CONFLICT(txid, field) DO UPDATE SET bad = bad + 1", (txid, f))
+                    elif row is None:
+                        self._db.execute("INSERT INTO tx_accumulators(txid, field, n, sum, min, max) VALUES (?,?,1,?,?,?)", (txid, f, str(d), str(d), str(d)))
+                    else:
+                        n, tot, lo, hi, _ = row
+                        self._db.execute("UPDATE tx_accumulators SET n=?, sum=?, min=?, max=? WHERE txid=? AND field=?",
+                                         (n + 1, str(Decimal(tot) + d), str(d if lo is None else min(Decimal(lo), d)), str(d if hi is None else max(Decimal(hi), d)), txid, f))
+                self._db.execute("COMMIT")
+                return cur.lastrowid
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+
+    def tx_aggregates(self, txid: str, fields: set) -> dict:
+        from decimal import Decimal
+        out = {}
+        for f, n, tot, lo, hi, bad in self._db.execute(
+                f"SELECT field, n, sum, min, max, bad FROM tx_accumulators WHERE txid=? AND field IN ({','.join('?' * len(fields)) or 'NULL'})", (txid, *fields)):
+            out[f] = {"n": n, "sum": Decimal(tot), "min": None if lo is None else Decimal(lo), "max": None if hi is None else Decimal(hi), "bad": bad}
+        return out
 
     # ------------------------------------------------------------------ bi-temporal policy records
     def record_policy(self, sha256: str, version: str, text: str, valid_from: float | None = None) -> dict:

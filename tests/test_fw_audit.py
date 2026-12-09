@@ -1,8 +1,8 @@
 """Discovery audits work without keys/PINs and never call upstream tools."""
 import asyncio
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pytest
 import yaml

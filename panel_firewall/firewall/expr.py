@@ -241,9 +241,21 @@ def _fmt(v) -> str:
     return repr(v)
 
 
+def aggregate_fields(parsed: "Parsed") -> set:
+    """Field names used inside sum/count/min/max in this expression (what a transaction accumulator must track)."""
+    out: set = set()
+    def walk(n):
+        if n[0] == "agg": out.add(n[2])
+        elif n[0] in ("neg", "not"): walk(n[1])
+        elif n[0] in ("bin", "cmp"): walk(n[2]); walk(n[3])
+        elif n[0] in ("and", "or"): walk(n[1]); walk(n[2])
+    walk(parsed.ast)
+    return out
+
+
 class _Eval:
-    def __init__(self, args, steps, tol):
-        self.args, self.steps, self.tol = args, steps, tol
+    def __init__(self, args, steps, tol, acc=None):
+        self.args, self.steps, self.tol, self.acc = args, steps, tol, acc
         self.trace: dict[str, str] = {}
 
     def num(self, v):
@@ -284,6 +296,20 @@ class _Eval:
         raise _Bad("division by zero")
 
     def agg(self, fn, name):
+        if self.acc is not None:                       # O(1): the running totals of the executed steps, plus the action being checked
+            a = self.acc.get(name) or {"n": 0, "sum": Decimal(0), "min": None, "max": None, "bad": 0}
+            if a["bad"]: raise _Bad(f"a non-numeric {name} was recorded in this transaction")
+            n, tot, lo, hi = a["n"], a["sum"], a["min"], a["max"]
+            try: cur = _lookup(self.args, name)
+            except _Absent: cur = None
+            if cur is not None:
+                d = self.num(cur); n += 1; tot = tot + d; lo = d if lo is None else min(lo, d); hi = d if hi is None else max(hi, d)
+            if fn == "count": r = Decimal(n)
+            elif fn == "sum": r = tot
+            elif lo is None: raise _Absent(f"{fn}({name})")
+            else: r = lo if fn == "min" else hi
+            self.trace[f"{fn}({name})"] = _fmt(r)
+            return r
         vals = []
         for st in [*self.steps, self.args]:
             try:
@@ -323,10 +349,10 @@ class _Eval:
         raise _Bad("not a condition")
 
 
-def evaluate(parsed: Parsed, args: dict, steps: list[dict] | None = None, tolerance=0):
+def evaluate(parsed: Parsed, args: dict, steps: list[dict] | None = None, tolerance=0, acc: dict | None = None):
     """-> (result, trace). result True/False/None (None = cannot evaluate); trace maps each field/aggregate used to its value."""
     tol = to_decimal(tolerance)
-    ev = _Eval(args, steps or [], tol if tol is not None and tol >= 0 else Decimal(0))
+    ev = _Eval(args, steps or [], tol if tol is not None and tol >= 0 else Decimal(0), acc)
     try:
         return bool(ev.truth(parsed.ast)), ev.trace
     except _Absent:

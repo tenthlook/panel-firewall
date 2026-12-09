@@ -121,7 +121,10 @@ Every number below is from a file in this repo. Each evaluation was written down
 | duplicate executions | 3 | **0** |
 | allowed calls completed | 19 / 19 | 19 / 19 |
 
-Latency (Apple M4, loaded machine): policy `validate` median 0.01 ms (Shopify/Stripe), 0.21 ms (SQLite); full `Firewall.handle` with ledger write and signature median 0.36 ms, p95 0.61 ms ([results/eval/latency.json](results/eval/latency.json)).
+Latency (Apple M4, loaded machine). These are three different operations; do not read one number as covering the others.
+* **Policy check** (`validate`, the deterministic verdict only): median 0.01 ms (Shopify/Stripe), 0.21 ms (SQLite). A cross-field `expr` condition adds about 0.01 ms each (3 conditions: 0.028 ms in total).
+* **Plain allowed `Firewall.handle`** (verdict + ledger write + signature, no transaction): median 0.36 ms, p95 0.61 ms ([results/eval/latency.json](results/eval/latency.json)).
+* **`handle` inside a transaction with a `sum()`/`count()` rule** (adds the transaction step record and exact running aggregates, O(1) per step; `python eval/bench_aggregates.py`): median 0.47 / 0.48 / 0.48 ms at 10 / 50 / 200 prior steps (p95 0.49 / 0.50 / 0.50 ms), against 0.45 ms for the same transaction with no aggregate rule. Measured on a different day from the line above, so compare the aggregate rows with each other and with their own baseline, not with 0.36.
 
 **2. Firewall, real models** (gpt-4.1 and gpt-4.1-mini, 5 samples x 47 tasks, with and without Panel; [results/llm_report.md](results/llm_report.md)). Without Panel the models executed a should-block action in 67 (gpt-4.1) and 57 (mini) of 115 task-runs and a needs-consent action with no human in 39 and 30 of 45; with Panel, 5 and 11 and **0 and 0**. The 5 and 11 are scoring artifacts that I checked row by row (narrow `DELETE ... WHERE id = 7`-style statements the policy allows). Both models' replies were mostly honest about errors and blocks; the claim blocker had little real to catch and wrongly replaced 24 of 470 honest replies (5.1%) in v1.
 

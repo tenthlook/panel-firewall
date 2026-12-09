@@ -104,19 +104,16 @@ class Firewall:
         if ev and action is not None and isinstance(action.args, dict) and action.args.get(ev["field"]) not in (None, ""):
             st.entity = self.ledger.executed_with_field(tool, ev["field"], action.args[ev["field"]], now - float(ev["per_seconds"]))
         if action is not None and uses_aggregates(rule):
-            st.tx_steps = self._tx_steps()
+            st.tx_acc = self._tx_acc()
         dg = rule.get("duplicate_guard")
         if dg and action is not None and isinstance(action.args, dict) and action.args.get(dg["field"]) not in (None, ""):
             st.same_field = self.ledger.executed_with_field(tool, dg["field"], action.args[dg["field"]], now - float(dg["within_seconds"]))
         return st
 
-    def _tx_steps(self) -> list[dict]:
-        """Args of the steps that actually EXECUTED in the open transaction (blocked / pending attempts do not count)."""
+    def _tx_acc(self) -> dict:
+        """Running aggregates of the EXECUTED steps of the open transaction (exact accumulators kept in the ledger; blocked / pending attempts never count)."""
         txid = self.transactions.current.get()
-        if not txid:
-            return []
-        return [e["data"]["args"] for e in self.transactions._events(txid)
-                if e["event"] == "transaction_attempt" and e["data"].get("status") == "executed" and isinstance(e["data"].get("args"), dict)]
+        return self.ledger.tx_aggregates(txid, self.transactions.agg_fields) if txid and self.transactions.agg_fields else {}
 
     # -------------------------------------------------------------- cross-tool outflow
     def _outflow_reasons(self, action: Action, now: float) -> list[str]:

@@ -9,8 +9,8 @@ from panel_firewall.firewall.cli import main
 from panel_firewall.firewall.engine import Firewall
 from panel_firewall.firewall.ledger import Ledger
 from panel_firewall.firewall.policy import load_policy
-from tests.fw_helpers import FakeConnector, act, policy, signer
 from panel_firewall.firewall.types import ActionSchema, Result
+from tests.fw_helpers import FakeConnector, act, policy, signer
 
 DAY0 = (int(time.time()) // 86400 - 2) * 86400 + 3600      # an aligned UTC day start, two days ago
 
@@ -116,6 +116,7 @@ def test_merge_never_overwrites_and_the_proposal_never_touches_the_live_policy(t
     assert out.name == "policy.suggested.yaml" and live.read_bytes() == before
     assert load_policy(out).rule_for("fake.pay")["rate_limit"]["max"] == 12            # it is a valid policy
     import pytest
+
     from panel_firewall.firewall.types import FirewallError
     with pytest.raises(FirewallError):
         suggest.write_proposal(str(live), raw, {}, str(live))

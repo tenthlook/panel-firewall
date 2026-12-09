@@ -210,12 +210,25 @@ class LedgerState:
     executed_conv: list = field(default_factory=list)   # same, this conversation only (used by rules with cross_session: false)
     entity: list = field(default_factory=list)          # timestamps of executed actions of this tool with the same entity_velocity value, any session
     same_field: list = field(default_factory=list)      # timestamps of executed actions of this tool with the same duplicate_guard value
+    tx_acc: dict | None = None                          # running per-field aggregates of the open transaction (exact accumulators), preferred over tx_steps
     tx_steps: list = field(default_factory=list)        # args of the EXECUTED prior steps of the open transaction (for sum/count/min/max in expr conditions)
 
 
 def uses_aggregates(rule: dict | None) -> bool:
     """True when any block_if/consent_if expression aggregates over transaction steps (the engine then loads them)."""
     return any("expr" in c and expr.parse(c["expr"]).uses_aggregates for k in ("block_if", "consent_if") for c in (rule or {}).get(k, []))
+
+
+def aggregate_fields(raw: dict) -> set:
+    """Every field name any policy expression aggregates over: these are the fields a transaction accumulator tracks."""
+    out: set = set()
+    for rule in (raw.get("actions") or {}).values():
+        for k in ("block_if", "consent_if"):
+            for c in (rule or {}).get(k, []):
+                if "expr" in c: out |= expr.aggregate_fields(expr.parse(c["expr"]))
+    for inv in (raw.get("transactions") or {}).get("invariants", []):
+        out |= expr.aggregate_fields(expr.parse(inv["expr"]))
+    return out
 
 
 def window_needed(rule: dict) -> float:
@@ -308,7 +321,7 @@ def evaluate(action: Action, rule: dict | None, facts: dict, state: LedgerState,
         for c in rule.get(key, []):
             if "expr" in c:
                 parsed = expr.parse(c["expr"])
-                r, trace = expr.evaluate(parsed, args, state.tx_steps, c.get("tolerance", 0))
+                r, trace = expr.evaluate(parsed, args, state.tx_steps, c.get("tolerance", 0), state.tx_acc)
                 if r is None:
                     bucket.append(f"cannot evaluate '{c['expr']}' ({expr.describe(parsed, trace)}); " + ("blocking" if key == "block_if" else "asking a human"))
                 elif r:

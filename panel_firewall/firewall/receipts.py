@@ -7,7 +7,7 @@ a proof that the action was safe or correct.
 
 Mapping to the core schema: subject_type=mcp_tool_call; artifact_sha256 = Action.sha(); policy_sha256 = SHA-256 of the policy
 file; verdict allow/needs_consent/block -> ALLOWED/NEEDS_CONSENT/BLOCKED; reasons = Panel's reasons plus `outcome=`, `tool=`,
-`result_id=`, `approved_by=`, `policy_version=`, `idempotency_key=`; trace_sha256 = SHA-256 of Panel's canonical JSON of the
+`result_id=`, `approved_by=`, `policy_version=`, `idempotency_key=`; trace_sha256 = SHA-256 of the RFC 8785 (JCS) canonical JSON of the
 detail record (full action, conversation, timestamp), which the ledger stores next to the receipt (`Ledger.receipt_details`).
 
 The private key is created by `usepanel keygen`, lives outside the repo (mode 0600), and there is no default key: Panel refuses to
@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives import serialization
 from tenthlook_core import crypto
 from tenthlook_core import receipt as core
 
+from panel_firewall.firewall import jcs
 from panel_firewall.firewall.types import (
     Action,
     FirewallError,
@@ -132,7 +133,7 @@ def make_receipt(signer: Signer, action: Action, idem_key: str, policy_sha: str,
     reasons.extend(extra_reasons)
     r = core.create(subject_type="mcp_tool_call", artifact_sha256=action.sha(), policy_sha256=policy_sha, checker_name=CHECKER,
                     checker_version=CHECKER_VERSION, verdict=_VERDICT[verdict.decision], reasons=reasons,
-                    trace_sha256=sha256_hex(canonical(detail)), prev_receipt_sha256=prev_receipt_sha256,
+                    trace_sha256=sha256_hex(jcs.jcs_bytes(detail)), prev_receipt_sha256=prev_receipt_sha256,
                     signing_key=signer.seed, timestamp_utc=_iso(ts))
     return r, detail
 
@@ -173,7 +174,7 @@ def verify_receipt(receipt: dict, pub: str, policy_file: str | Path | None = Non
     if policy_file is not None and sha256_hex(Path(policy_file).read_bytes()) != receipt["policy_sha256"]:
         problems.append("policy file hash differs from the one in the receipt")
     if detail is not None:
-        if sha256_hex(canonical(detail)) != receipt["trace_sha256"]:
+        if sha256_hex(jcs.jcs_bytes(detail)) != receipt["trace_sha256"] and sha256_hex(canonical(detail)) != receipt["trace_sha256"]:   # 2nd: pre-1.0.0 Python-repr encoding
             problems.append("detail record does not match trace_sha256")
         if Action(detail["action"]["tool"], detail["action"]["args"]).sha() != receipt["artifact_sha256"]:
             problems.append("action in the detail record does not match artifact_sha256")

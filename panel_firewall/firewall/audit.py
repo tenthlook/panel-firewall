@@ -2,15 +2,21 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 
 import yaml
 
-from panel_firewall.firewall.init import classify, tokens, DESTRUCTIVE, PATH_PARAMS, SQL_PARAMS
+from panel_firewall.firewall.init import (
+    DESTRUCTIVE,
+    PATH_PARAMS,
+    SQL_PARAMS,
+    classify,
+    tokens,
+)
 from panel_firewall.firewall.policy import load_policy
 from panel_firewall.firewall.types import FirewallError
 

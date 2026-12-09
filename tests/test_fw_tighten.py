@@ -153,6 +153,7 @@ def test_cli_stages_a_valid_policy_and_never_edits_the_live_one(tmp_path, capsys
     from panel_firewall.firewall.policy import load_policy
     assert load_policy(tmp_path / "policy.suggested.yaml").rule_for("fake.pay")["max_amount"] == 62
     import pytest
+
     from panel_firewall.firewall.types import FirewallError
     with pytest.raises(FirewallError):
         tighten.write_staging(str(live), RAW, [], str(live))

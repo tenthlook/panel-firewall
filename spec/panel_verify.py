@@ -44,6 +44,43 @@ def canonical(v):
 
 
 def cbytes(v): return canonical(v).encode("utf-8")
+
+
+# ---- RFC 8785 JCS for detail records (SPEC.md section 7): the only place non-integer numbers appear ------------------------------------------
+def _jnum(v):
+    import math
+    from decimal import Decimal
+    if isinstance(v, bool): raise TypeError("bool")
+    if isinstance(v, int):
+        if abs(v) > 2 ** 53: raise ValueError("integer outside the exactly representable range")
+        v = float(v)
+    if not math.isfinite(v): raise ValueError("NaN/Infinity")
+    if v == 0: return "0"
+    t = Decimal(repr(abs(v))).normalize().as_tuple()
+    d = "".join(map(str, t.digits)); k = len(d); n = t.exponent + k
+    if k <= n <= 21: s = d + "0" * (n - k)
+    elif 0 < n <= 21: s = d[:n] + "." + d[n:]
+    elif -6 < n <= 0: s = "0." + "0" * (-n) + d
+    else:
+        e = n - 1
+        s = d[0] + ("." + d[1:] if k > 1 else "") + "e" + ("+" if e >= 0 else "-") + str(abs(e))
+    return ("-" if v < 0 else "") + s
+
+
+def _jstr(s):
+    esc = {'"': '\\"', "\\": "\\\\", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return '"' + "".join(esc[c] if c in esc else "\\u%04x" % ord(c) if ord(c) < 0x20 else c for c in s) + '"'
+
+
+def jcs(v):
+    if v is None: return "null"
+    if v is True: return "true"
+    if v is False: return "false"
+    if isinstance(v, (int, float)): return _jnum(v)
+    if isinstance(v, str): return _jstr(v)
+    if isinstance(v, (list, tuple)): return "[" + ",".join(jcs(x) for x in v) + "]"
+    if isinstance(v, dict): return "{" + ",".join(_jstr(k) + ":" + jcs(v[k]) for k in sorted(v, key=_utf16)) + "}"
+    raise TypeError("cannot canonicalize " + type(v).__name__)
 def sha256(b): return hashlib.sha256(b).hexdigest()
 def receipt_hash(r): return sha256(cbytes(r))                      # whole receipt, signature included
 
@@ -156,7 +193,7 @@ def verify_log(receipts, pub=None, checkpoint=None, details=None):
                  if i else "the first receipt must point at the genesis hash")
         if details is not None:
             if i >= len(details): fail(i, "no detail record supplied")
-            elif r["trace_sha256"] != sha256(json.dumps(details[i], sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")):
+            elif r["trace_sha256"] != sha256(jcs(details[i]).encode("utf-8")):
                 fail(i, "detail record does not match trace_sha256")
         prev = receipt_hash(r)
     head = prev if receipts and prev else GENESIS

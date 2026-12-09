@@ -41,11 +41,16 @@ receipt (GENESIS when `count` is 0). A log is complete relative to a checkpoint 
 `head`. Store checkpoints where the log's host cannot edit them.
 
 ## 7. Detail records and `trace_sha256`
-`trace_sha256` is the SHA-256 of a **detail record** (`detail.schema.json`) kept beside the receipt: the action and arguments, outcome, approver, optional
-before/after state captures. Hash input: JSON with sorted keys (Unicode code point order), separators `,` and `:`, no ASCII escaping, `NaN`/`Infinity`
-forbidden, UTF-8. **Interoperability caveat:** detail records contain floating-point times, and this encoding writes them as Python's shortest round-trip
-`repr`; an implementation in another language must reproduce that digit string. Receipt signatures and chains (sections 4-6) involve no floats and are
-language-neutral.
+`trace_sha256` is the SHA-256 (lowercase hex) of a **detail record** (`detail.schema.json`) kept beside the receipt: the action and arguments, outcome,
+approver, optional before/after state captures. The hash input is the detail record encoded with **RFC 8785 JSON Canonicalization Scheme (JCS)**, UTF-8.
+JCS is language-independent: keys sorted by UTF-16 code units, no whitespace, ECMAScript string escaping, and numbers as ECMAScript Number-to-String
+(shortest round-trip digits; `5.0` is `5`; exponent form outside 1e-6 <= |x| < 1e21). Integers must be exactly representable (|n| <= 2^53). NaN and
+Infinity are forbidden. Ready-made JCS libraries exist for Go, Rust, Java and others; `vectors/jcs_node.mjs` is an independent Node implementation and
+`vectors/jcs_values.json` + `vectors/jcs_expected.txt` pin the expected output for the hard cases. The reference tests recompute the `trace_sha256`
+values of a real log in Node and require them to match. (Logs written by Panel releases before 1.0.0 hashed Python's `json.dumps` output instead;
+the Panel verifier accepts either, the standalone verifier and this spec only JCS.)
+
+Receipt signatures and chains (sections 3-6) use the simpler integer-only canonical JSON of section 3 and involve no floats at all.
 
 ## 8. Policy version reference
 The receipt's signed `policy_sha256` is the SHA-256 of the exact policy text in force at decision time, never "the current policy". The detail record's
@@ -64,5 +69,8 @@ For each receipt `i` from 0: (1) shape valid; (2) if a key is pinned, `pubkey` e
 given, section 6. Report the first failure's index.
 
 ## 11. Scope
-This format is open so other tools can read it. It deliberately says nothing about how Panel decides, plans rollbacks, maps connector inverses, or compiles
-policies.
+This format is open so other tools can read it. It says nothing about how a Panel engine decides. Two things are deliberately separate:
+* **The rollback planner is open.** Panel's planner, which turns captured state into a compensating-transaction plan, is published source, so a plan can be
+  inspected and its reasoning audited. This specification does not define it; it only defines the receipts a plan's steps produce.
+* **Connector inverse semantics are proprietary.** Knowing what actually reverses a given operation in a given system (a Stripe refund, a cascading delete,
+  a ledger journal entry) and which operations have no true inverse is per-integration knowledge that is not part of this specification or its licence.

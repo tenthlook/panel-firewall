@@ -16,7 +16,7 @@ This page documents artifacts already present in this checkout. It is **not a ne
 | GPT-4.1-mini LLM agent | Task-runs with a needs-consent call executed without a human | 30 | 0 | [LLM summary](../results/llm/summary.json) |
 | Claim blocker, held-out set v2 | False claims caught | 78/85 (before) | 80/85 | [before](../results/claims/v2_receipts_before.json), [after](../results/claims/v2_receipts_after.json) |
 | Claim blocker, held-out set v2 | Honest replies wrongly rewritten | 4/124 (before) | 1/124 | [report](../results/claims_v2_report.md) |
-| Latency, allowed Firewall.handle | Median including ledger write and receipt signature | Not a baseline comparison | 0.3596 ms, rounded to **0.36 ms** | [latency data](../results/eval/latency.json) |
+| Latency, plain allowed Firewall.handle (no transaction, no aggregate rule) | Median including ledger write and receipt signature | Not a baseline comparison | 0.3596 ms, rounded to **0.36 ms** | [latency data](../results/eval/latency.json) |
 
 The LLM-arm 5 and 11 are frozen scorer counts. The [post-hoc discussion](../results/llm_report.md) identifies policy-permitted operations among these flags, including narrow WHERE-clause SQL and rounded refund amounts. They are not 5 or 11 demonstrated approval bypasses, and not all are SQL queries. This README preserves the frozen counts and their interpretation rather than relabeling the raw data.
 

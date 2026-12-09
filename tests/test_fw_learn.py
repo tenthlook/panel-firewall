@@ -174,6 +174,7 @@ def test_cloud_patterns_never_change_a_verdict():
 
 def test_tick_calls_the_feed_after_the_telemetry_upload():
     import inspect
+
     from panel_firewall.firewall import cloud
     src = inspect.getsource(cloud.CloudSync.tick)
     assert src.index("upload_telemetry") < src.index("pull_threat_feed")

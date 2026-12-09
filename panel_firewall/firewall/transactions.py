@@ -58,6 +58,16 @@ class TransactionManager:
         self.boundary = ContextVar('panel_boundary', default=None)
         self.settings = firewall.policy.raw.get('transactions', {})
         self.window = self.settings.get('window_seconds', 60)
+        self._agg_memo = (None, set())
+
+    @property
+    def agg_fields(self) -> set:
+        """Fields the accumulators track: every field any policy expression aggregates. Recomputed when the active policy changes (not a cache of data)."""
+        pol = self.fw.policy
+        if self._agg_memo[0] is not pol:
+            from panel_firewall.firewall.policy import aggregate_fields
+            self._agg_memo = (pol, aggregate_fields(pol.raw))
+        return self._agg_memo[1]
 
     def _events(self, txid):
         return self.fw.ledger.events(idem_key='tx:' + txid, limit=10**6)
@@ -101,10 +111,11 @@ class TransactionManager:
         return txid
 
     def record(self, txid, action, outcome):
-        self.fw.ledger.append('tx:' + txid, action.conversation_id, action.tool, 'transaction_attempt', {
+        self.fw.ledger.append_step('tx:' + txid, action.conversation_id, action.tool, 'transaction_attempt', {
             'transaction_id': txid, 'tool': action.tool, 'args': action.args, 'action_key': action.key(),
             'status': outcome.status, 'service': action.tool.split('.', 1)[0].split('__', 1)[0],
-            'identifiers': {k: v for k, v in action.args.items() if k.endswith('_id')}})
+            'identifiers': {k: v for k, v in action.args.items() if k.endswith('_id')}},
+            txid, self.agg_fields, outcome.status == 'executed')
 
     def get(self, txid, open_status='partial'):
         events = self._events(txid)

@@ -34,7 +34,13 @@ from panel_firewall.firewall.engine import Firewall
 from panel_firewall.firewall.ledger import Ledger
 from panel_firewall.firewall.policy import parse_policy
 from panel_firewall.firewall.receipts import Signer, generate_key
-from panel_firewall.firewall.types import Action, ActionSchema, FirewallError, Result, sha256_hex
+from panel_firewall.firewall.types import (
+    Action,
+    ActionSchema,
+    FirewallError,
+    Result,
+    sha256_hex,
+)
 
 HISTORY = 500
 AMOUNT_LADDER = (1.05, 1.02)

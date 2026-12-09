@@ -16,16 +16,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import secrets
 import json
 import logging
 import os
+import secrets
 import tempfile
 import threading
 import time
 import webbrowser
-from urllib.parse import urlencode
 from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
 from cryptography.exceptions import InvalidSignature
@@ -417,7 +417,8 @@ class CloudSync:
         """GET /v1/telemetry/threat-feed at most every THREAT_FEED_EVERY seconds and merge the patterns into `learned_patterns` with
         source='cloud'. They are never enforced: they only feed `usepanel suggest` and `usepanel learn`. A cloud without the endpoint (404),
         or any network trouble, just means nothing is merged this time. Returns how many patterns were accepted."""
-        from panel_firewall.firewall import learn, telemetry as tm
+        from panel_firewall.firewall import learn
+        from panel_firewall.firewall import telemetry as tm
         if not tm.enabled(self.fw.policy) or self.clock() - self._last_feed < THREAT_FEED_EVERY:
             return 0
         self._last_feed = self.clock()
