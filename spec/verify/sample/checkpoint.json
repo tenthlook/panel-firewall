@@ -1,0 +1,9 @@
+{
+ "type": "panel.chain-checkpoint",
+ "version": 1,
+ "count": 9,
+ "head": "879793a3e89a689f0aa73aaceb066584932fe69de844a40f7c8af312d8aa9b83",
+ "created": "2026-12-08T18:00:00Z",
+ "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+ "signature": "akCT1//yUubIVoUbtXd9tNjDgosChAbxB2BXQAOQp2m2HRNlOq3PanQ/MMTLF5nv9mwfzen+EcV4cKl7yT7SCg=="
+}

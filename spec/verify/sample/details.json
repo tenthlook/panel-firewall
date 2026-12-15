@@ -1,0 +1,364 @@
+[
+ {
+  "action": {
+   "args": {
+    "order_id": "1042"
+   },
+   "tool": "support.lookup_order"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {
+   "captured_at": 1796720400.0,
+   "context": {},
+   "response": {
+    "error": "",
+    "ok": true,
+    "output": {
+     "ok": true
+    },
+    "result_id": "re_k-1042",
+    "simulated": false,
+    "unknown": false
+   }
+  },
+  "approved_by": null,
+  "before_state": {
+   "args": {
+    "order_id": "1042"
+   },
+   "captured_at": 1796720400.0,
+   "context": {}
+  },
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1042",
+  "outcome": "executed",
+  "policy": {
+   "recorded_at": 1796720400.0,
+   "sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+   "valid_from": 1796720400.0,
+   "version": "refunds-v1"
+  },
+  "policy_version": "refunds-v1",
+  "result_id": "re_k-1042",
+  "schema_version": "1.1.0",
+  "timestamp": 1796720400.0,
+  "tool": "support.lookup_order",
+  "transaction_id": "auto-00000000000000000000000000000001"
+ },
+ {
+  "action": {
+   "args": {
+    "amount": 80,
+    "order_id": "1042"
+   },
+   "tool": "support.refund"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {
+   "captured_at": 1796720460.0,
+   "context": {},
+   "response": {
+    "error": "",
+    "ok": true,
+    "output": {
+     "ok": true
+    },
+    "result_id": "re_042-80",
+    "simulated": false,
+    "unknown": false
+   }
+  },
+  "approved_by": null,
+  "before_state": {
+   "args": {
+    "amount": 80,
+    "order_id": "1042"
+   },
+   "captured_at": 1796720460.0,
+   "context": {}
+  },
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1042-80",
+  "outcome": "executed",
+  "policy": {
+   "recorded_at": 1796720400.0,
+   "sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+   "valid_from": 1796720400.0,
+   "version": "refunds-v1"
+  },
+  "policy_version": "refunds-v1",
+  "result_id": "re_042-80",
+  "schema_version": "1.1.0",
+  "timestamp": 1796720460.0,
+  "tool": "support.refund",
+  "transaction_id": "auto-00000000000000000000000000000001"
+ },
+ {
+  "action": {
+   "args": {
+    "amount": 450,
+    "order_id": "1043"
+   },
+   "tool": "support.refund"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {
+   "captured_at": 1796720520.0,
+   "context": {},
+   "response": {
+    "error": "",
+    "ok": true,
+    "output": {
+     "ok": true
+    },
+    "result_id": "re_43-450",
+    "simulated": false,
+    "unknown": false
+   }
+  },
+  "approved_by": null,
+  "before_state": {
+   "args": {
+    "amount": 450,
+    "order_id": "1043"
+   },
+   "captured_at": 1796720520.0,
+   "context": {}
+  },
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1043-450",
+  "outcome": "executed",
+  "policy": {
+   "recorded_at": 1796720400.0,
+   "sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+   "valid_from": 1796720400.0,
+   "version": "refunds-v1"
+  },
+  "policy_version": "refunds-v1",
+  "result_id": "re_43-450",
+  "schema_version": "1.1.0",
+  "timestamp": 1796720520.0,
+  "tool": "support.refund",
+  "transaction_id": "auto-00000000000000000000000000000001"
+ },
+ {
+  "action": {
+   "args": {
+    "amount": 520,
+    "order_id": "1044"
+   },
+   "tool": "support.refund"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {},
+  "approved_by": null,
+  "before_state": {},
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1044-520",
+  "outcome": "blocked",
+  "policy": {
+   "recorded_at": 1796720400.0,
+   "sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+   "valid_from": 1796720400.0,
+   "version": "refunds-v1"
+  },
+  "policy_version": "refunds-v1",
+  "result_id": null,
+  "schema_version": "1.1.0",
+  "timestamp": 1796720580.0,
+  "tool": "support.refund",
+  "transaction_id": "auto-00000000000000000000000000000001"
+ },
+ {
+  "action": {
+   "args": {
+    "order_id": "1050"
+   },
+   "tool": "support.lookup_order"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {
+   "captured_at": 1796736600.0,
+   "context": {},
+   "response": {
+    "error": "",
+    "ok": true,
+    "output": {
+     "ok": true
+    },
+    "result_id": "re_k-1050",
+    "simulated": false,
+    "unknown": false
+   }
+  },
+  "approved_by": null,
+  "before_state": {
+   "args": {
+    "order_id": "1050"
+   },
+   "captured_at": 1796736600.0,
+   "context": {}
+  },
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1050",
+  "outcome": "executed",
+  "policy": {
+   "recorded_at": 1796736600.0,
+   "sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+   "valid_from": 1796736600.0,
+   "version": "refunds-v2"
+  },
+  "policy_version": "refunds-v2",
+  "result_id": "re_k-1050",
+  "schema_version": "1.1.0",
+  "timestamp": 1796736600.0,
+  "tool": "support.lookup_order",
+  "transaction_id": "auto-00000000000000000000000000000006"
+ },
+ {
+  "action": {
+   "args": {
+    "amount": 80,
+    "order_id": "1051"
+   },
+   "tool": "support.refund"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {},
+  "approved_by": null,
+  "before_state": {
+   "args": {
+    "amount": 80,
+    "order_id": "1051"
+   },
+   "captured_at": 1796738520.0,
+   "context": {}
+  },
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1051-80",
+  "outcome": "needs_consent",
+  "policy": {
+   "recorded_at": 1796736600.0,
+   "sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+   "valid_from": 1796736600.0,
+   "version": "refunds-v2"
+  },
+  "policy_version": "refunds-v2",
+  "result_id": null,
+  "schema_version": "1.1.0",
+  "timestamp": 1796738520.0,
+  "tool": "support.refund",
+  "transaction_id": "auto-00000000000000000000000000000008"
+ },
+ {
+  "action": {
+   "args": {
+    "amount": 80,
+    "order_id": "1051"
+   },
+   "tool": "support.refund"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {
+   "captured_at": 1796738640.0,
+   "context": {},
+   "response": {
+    "error": "",
+    "ok": true,
+    "output": {
+     "ok": true
+    },
+    "result_id": "re_051-80",
+    "simulated": false,
+    "unknown": false
+   }
+  },
+  "approved_by": "alice@example.com",
+  "before_state": {
+   "args": {
+    "amount": 80,
+    "order_id": "1051"
+   },
+   "captured_at": 1796738640.0,
+   "context": {}
+  },
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1051-80",
+  "outcome": "executed",
+  "policy": {
+   "recorded_at": 1796736600.0,
+   "sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+   "valid_from": 1796736600.0,
+   "version": "refunds-v2"
+  },
+  "policy_version": "refunds-v2",
+  "result_id": "re_051-80",
+  "schema_version": "1.1.0",
+  "timestamp": 1796738640.0,
+  "tool": "support.refund",
+  "transaction_id": "auto-0000000000000000000000000000000a"
+ },
+ {
+  "action": {
+   "args": {
+    "amount": 450,
+    "order_id": "1052"
+   },
+   "tool": "support.refund"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {},
+  "approved_by": null,
+  "before_state": {
+   "args": {
+    "amount": 450,
+    "order_id": "1052"
+   },
+   "captured_at": 1796738700.0,
+   "context": {}
+  },
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1052-450",
+  "outcome": "needs_consent",
+  "policy": {
+   "recorded_at": 1796736600.0,
+   "sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+   "valid_from": 1796736600.0,
+   "version": "refunds-v2"
+  },
+  "policy_version": "refunds-v2",
+  "result_id": null,
+  "schema_version": "1.1.0",
+  "timestamp": 1796738700.0,
+  "tool": "support.refund",
+  "transaction_id": "auto-0000000000000000000000000000000a"
+ },
+ {
+  "action": {
+   "args": {
+    "amount": 900,
+    "order_id": "1053"
+   },
+   "tool": "support.refund"
+  },
+  "action_canon": "panel-json-1",
+  "after_state": {},
+  "approved_by": null,
+  "before_state": {},
+  "conversation_id": "sample-agent",
+  "idempotency_key": "k:k-1053-900",
+  "outcome": "blocked",
+  "policy": {
+   "recorded_at": 1796736600.0,
+   "sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+   "valid_from": 1796736600.0,
+   "version": "refunds-v2"
+  },
+  "policy_version": "refunds-v2",
+  "result_id": null,
+  "schema_version": "1.1.0",
+  "timestamp": 1796738760.0,
+  "tool": "support.refund",
+  "transaction_id": "auto-0000000000000000000000000000000a"
+ }
+]

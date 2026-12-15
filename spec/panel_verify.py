@@ -21,7 +21,7 @@ VERDICTS = ("ALLOWED", "BLOCKED", "NEEDS_CONSENT", "Z3_VERIFIED", "Z3_COUNTEREXA
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 TS = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$")
 MAX_SAFE_INT = 2 ** 53 - 1
-SUPPORTED_RECORD_MAJOR, SUPPORTED_RECORD_MINOR = 1, 0     # the action-record schema (SCHEMA.md) this verifier understands
+SUPPORTED_RECORD_MAJOR, SUPPORTED_RECORD_MINOR = 1, 1     # the action-record schema (SCHEMA.md) this verifier understands
 
 
 # ---- canonical JSON (SPEC.md section 3): sorted keys (UTF-16 code units), no whitespace, no floats, UTF-8 ----------------------------------

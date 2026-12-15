@@ -1,0 +1,22 @@
+== sample
+VALID: 9 receipts, chain intact from genesis, head 879793a3e89a689f0aa73aaceb066584932fe69de844a40f7c8af312d8aa9b83
+(exit 0)
+== sample-tampered
+BROKEN at receipt index 3 (of 9): signature does not match the receipt (altered, or wrong key)
+  - receipt #4: signature does not match the receipt (altered, or wrong key)
+  - receipt #5: previous-receipt hash does not match the receipt before it: a receipt was edited, deleted, inserted or reordered
+(exit 1)
+== sample-truncated
+BROKEN at receipt index 6 (of 6): truncated: the checkpoint recorded 9 receipts, the log has 6
+  - truncated: the checkpoint recorded 9 receipts, the log has 6
+(exit 1)
+== what did the policy say at 14:02 on Tuesday 2026-12-08?
+# policy sha256 b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4
+# version refunds-v2  in force from 2026-12-08 13:30:00Z  recorded 2026-12-08 13:30:00Z
+version: refunds-v2
+mode: auto
+default_allow: false
+actions:
+  support.lookup_order: {risk: read}
+  support.refund: {risk: write, max_amount: 500, consent_over_amount: 50}
+

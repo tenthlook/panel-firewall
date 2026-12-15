@@ -27,6 +27,9 @@ def cmd_keygen(a):
 
 def cmd_demo(a):
     """Zero-config walkthrough of the firewall in a temp dir (no key, policy, PIN or network needed)."""
+    if getattr(a, "split", False):
+        from panel_firewall.firewall.demo_split import run_split
+        return run_split(color=False if a.no_color else None)
     from panel_firewall.firewall.demo import run_demo
     return run_demo(color=False if a.no_color else None)
 
@@ -559,7 +562,8 @@ def main(argv=None) -> int:
         p.add_argument("--cloud-state-dir", help="where the cached signed policy, pinned key and upload cursor live (default ~/.config/panel/cloud/<id>)")
 
     p = sub.add_parser("demo", help="zero-setup demo: a simulated agent tries five actions and Panel blocks, holds and approves them (no config, no API keys)")
-    p.add_argument("--no-color", action="store_true"); p.set_defaults(fn=cmd_demo)
+    p.add_argument("--no-color", action="store_true"); p.add_argument("--split", action="store_true", help="the split-transaction demo: parallel refunds vs a cumulative cap, then the rollback plan")
+    p.set_defaults(fn=cmd_demo)
     p = sub.add_parser("keygen", help="create the Ed25519 receipt-signing key (outside the repo)")
     p.add_argument("--path"); p.add_argument("--force", action="store_true"); p.set_defaults(fn=cmd_keygen)
     p = sub.add_parser("fingerprint", help="show the fingerprint of the receipt-signing key, to compare with Panel Cloud before confirming it")

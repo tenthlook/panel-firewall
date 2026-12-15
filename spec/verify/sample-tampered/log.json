@@ -1,0 +1,224 @@
+[
+ {
+  "artifact_sha256": "7bced76989b6befb6199978d2509234c270b44639579f6054f74bb7dbec8e8f8",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+  "prev_receipt_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "within policy",
+   "outcome=executed",
+   "tool=support.lookup_order",
+   "policy_version=refunds-v1",
+   "idempotency_key=k:k-1042",
+   "result_id=re_k-1042"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-000000000002",
+  "signature": "sr7S0bNct+uSj4gJoxIJyQRSGhG6YUKdGVPR6E9qmwtQZ5NNXdmzx5i6LE49XlebsWgtfGPVFdD0RNk10h50Cg==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T09:00:00.000000Z",
+  "trace_sha256": "cdd610697b5b942639d0b7c7a642723ae2fd0bc60ed4e8170c7cc012cea9bfb6",
+  "verdict": "ALLOWED",
+  "version": 1
+ },
+ {
+  "artifact_sha256": "ed40963f03b25ca962d8a045f643f767d742439fac563bea44ae0c12c48a8258",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+  "prev_receipt_sha256": "f7317fcfc9b85ff15d4df4e77dea21b1aa83aa208fd18cad855e10822ef50682",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "within policy",
+   "outcome=executed",
+   "tool=support.refund",
+   "policy_version=refunds-v1",
+   "idempotency_key=k:k-1042-80",
+   "result_id=re_042-80"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-000000000003",
+  "signature": "qtlReVgPe6Uq1yOrgasETkbpZOk1bBar0U595C/66PSXzuvOEgXJqYGk6vvHzLURRmXr3nynNI+/tg5SsCk/DA==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T09:01:00.000000Z",
+  "trace_sha256": "4348675f1537c20bdf572413699d2d722f2cf64a775954207c291039113589f3",
+  "verdict": "ALLOWED",
+  "version": 1
+ },
+ {
+  "artifact_sha256": "31d97300658d47a8f9a8cf99b3a8570e6fec0a09f95e6c2f581faddacb3cf1d9",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+  "prev_receipt_sha256": "985040060efcee5019075e74ef32ad7961f09a9af9ffd8af5f9e8487cc1370a2",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "within policy",
+   "outcome=executed",
+   "tool=support.refund",
+   "policy_version=refunds-v1",
+   "idempotency_key=k:k-1043-450",
+   "result_id=re_43-450"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-000000000004",
+  "signature": "49ZZcfPwcMhpsj1SDWjpEm7XQQqMGajyQ7rRT3ws/Pnf26H+Qta46qidPDBeEqhw2dbGV7p8swdP5vOfikrgDg==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T09:02:00.000000Z",
+  "trace_sha256": "4d9fbbdd986d531055d3c528c45a7024ca510033bbf8ab56663e2e2730acf26a",
+  "verdict": "ALLOWED",
+  "version": 1
+ },
+ {
+  "artifact_sha256": "60e8e5c589ff00c42a4086b89afda0c57384550f8e6a57102a0c0ef85d3d2483",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+  "prev_receipt_sha256": "ca85324de551608b438109e626dfd2c5dce860dc5694d523291d50ab619b0001",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "amount 520 exceeds the maximum 500",
+   "outcome=blocked",
+   "tool=support.refund",
+   "policy_version=refunds-v1",
+   "idempotency_key=k:k-1044-520"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-000000000005",
+  "signature": "ZoRPMagElAzSs46iEeJ+I0fgyTcGWtEXVDdtKg4sSQvklXvKwtunuEsABoHlw5+MyMIVwfZE6Qf8eGptDpeCCQ==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T09:03:00.000000Z",
+  "trace_sha256": "b632bed6363035f8b3b412e6dc884a837d732b454573685dc053921e18d7911a",
+  "verdict": "ALLOWED",
+  "version": 1
+ },
+ {
+  "artifact_sha256": "a657a2d23a3c56a2448b6deb498393d3310cb76bcbbf9afbfe11d8d41887b801",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+  "prev_receipt_sha256": "1092b1066b6dffe205cd870bd649d9227bb1a9ad13aae844a084ed6658ec7b8d",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "within policy",
+   "outcome=executed",
+   "tool=support.lookup_order",
+   "policy_version=refunds-v2",
+   "idempotency_key=k:k-1050",
+   "result_id=re_k-1050"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-000000000007",
+  "signature": "1Grt2ifJXM2SHI3fpX7vjxXgqdm3rgpO4Sc8enecLS891dtIn5gWPH96nF607oPc7yDpvGhWH3yPmJdR9lGgDQ==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T13:30:00.000000Z",
+  "trace_sha256": "225296e6b4e52573235f2c290f36ad1801f62b5f394ed8f570e115ee3f0fd326",
+  "verdict": "ALLOWED",
+  "version": 1
+ },
+ {
+  "artifact_sha256": "07f58464431ab928b003b1343309c301ac0aed878e402e7013ff7e15a797ffef",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+  "prev_receipt_sha256": "1ed6d3689a558742f7b9227f4a8081a585cf9d1b808ded464373ed0c719482e4",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "amount 80 is over 50; a human must approve",
+   "outcome=needs_consent",
+   "tool=support.refund",
+   "policy_version=refunds-v2",
+   "idempotency_key=k:k-1051-80"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-000000000009",
+  "signature": "ULQes3Nx91F6Pfh/GMtXOGkA6o39EcuSNumLujPxeGdQPYhrWe+iG8vl376dH7a1b8AmDc/1h8fxvoZAciIhAw==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T14:02:00.000000Z",
+  "trace_sha256": "a4f190dba6e858eeecb630a70877e32d6c4ba39f8b4c906bcc58d7b7bd46e1c5",
+  "verdict": "NEEDS_CONSENT",
+  "version": 1
+ },
+ {
+  "artifact_sha256": "07f58464431ab928b003b1343309c301ac0aed878e402e7013ff7e15a797ffef",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+  "prev_receipt_sha256": "67db98d0729324ce422af2a95ec15041496132082ba92e7e338a9cedd864df3f",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "amount 80 is over 50; a human must approve",
+   "outcome=executed",
+   "tool=support.refund",
+   "policy_version=refunds-v2",
+   "idempotency_key=k:k-1051-80",
+   "result_id=re_051-80",
+   "approved_by=alice@example.com"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-00000000000b",
+  "signature": "+lksu2yF5l4Aouz5OOhbqTQ08s70EIQE3SwMRLBsB0LnYbR9i7Jv4cmLFfnPXtm6TeedWfov4v8pLVrlkL3CDg==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T14:04:00.000000Z",
+  "trace_sha256": "025e0a95ed63bb8aee1fa8ab609047a4348f8f4fbc788f402e375d3466cdba9e",
+  "verdict": "NEEDS_CONSENT",
+  "version": 1
+ },
+ {
+  "artifact_sha256": "a74cecded5bdcc9d20df72ed6f657c928847c99a05c594ef51ab45578c6156a2",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+  "prev_receipt_sha256": "ae42e54edaeb096714d4aa02b83123343b3f8c7cb1edab70bb403fd4764a8ed9",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "amount 450 is over 50; a human must approve",
+   "outcome=needs_consent",
+   "tool=support.refund",
+   "policy_version=refunds-v2",
+   "idempotency_key=k:k-1052-450"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-00000000000c",
+  "signature": "biQqU5Ov17j6KBORmxQg6C03FWLFyrBlS9EP0KYlwJ0zlPmQ2U4+9vleq+5tYthsiWjC4cdBw2VniwUsvT+bAg==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T14:05:00.000000Z",
+  "trace_sha256": "8ff9e6df0d3e26aaeb32720b5c37b00f2aa567ef2b0d062d881434e65fa77d9a",
+  "verdict": "NEEDS_CONSENT",
+  "version": 1
+ },
+ {
+  "artifact_sha256": "b65317d60416cafd5005d011cf12ac6c88c3cbb279d4520c85325d5d2f8eb4ba",
+  "checker": {
+   "name": "panel-firewall",
+   "version": "0.1.0"
+  },
+  "policy_sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+  "prev_receipt_sha256": "187593105f330a58df9aa06f09a23b591345215300c8fb844793b2c5a5bf9847",
+  "pubkey": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
+  "reasons": [
+   "amount 900 exceeds the maximum 500",
+   "outcome=blocked",
+   "tool=support.refund",
+   "policy_version=refunds-v2",
+   "idempotency_key=k:k-1053-900"
+  ],
+  "receipt_id": "00000000-0000-0000-0000-00000000000d",
+  "signature": "SsJS5kQ/aWCYB2ORHGB638ix434mq7DeE5p9CHTJEHl7HWQYuZkqqwAhdQt+7rL55G480PpHIEz1bEqUefRxAQ==",
+  "subject_type": "mcp_tool_call",
+  "timestamp_utc": "2026-12-08T14:06:00.000000Z",
+  "trace_sha256": "744f7881761e90c2e0324f1cca74ac24584754cf4375a9511ae130efc3684393",
+  "verdict": "BLOCKED",
+  "version": 1
+ }
+]

@@ -1,0 +1,16 @@
+[
+ {
+  "sha256": "dcf4090c1fa55f3d47ad1692946343395adf3c008d661615a28c33136156d8ab",
+  "version": "refunds-v1",
+  "valid_from": 1796720400.0,
+  "recorded_at": 1796720400.0,
+  "text": "version: refunds-v1\nmode: auto\ndefault_allow: false\nactions:\n  support.lookup_order: {risk: read}\n  support.refund: {risk: write, max_amount: 500}\n"
+ },
+ {
+  "sha256": "b7caa85a469dbafd64b3b177d18d26217ff9123abb287a125e4c56ea3b2207b4",
+  "version": "refunds-v2",
+  "valid_from": 1796736600.0,
+  "recorded_at": 1796736600.0,
+  "text": "version: refunds-v2\nmode: auto\ndefault_allow: false\nactions:\n  support.lookup_order: {risk: read}\n  support.refund: {risk: write, max_amount: 500, consent_over_amount: 50}\n"
+ }
+]
