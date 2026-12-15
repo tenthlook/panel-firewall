@@ -73,6 +73,12 @@ class Firewall:
         self.ledger.hold_ttl = float(policy.raw.get("approval_ttl_seconds", 3600))
         self._resv: ContextVar = ContextVar("panel_reservation", default=None)   # per call: {"key", "owner"} of the reservation this call holds
 
+    @property
+    def world(self):
+        """`fw.world.simulate(plan)`: test a candidate sequence against the live state without executing, recording or signing anything (world.py)."""
+        from panel_firewall.firewall.world import World
+        return World(self)
+
     def rollback_plan(self, transaction_id):
         from panel_firewall.firewall.rollback import rollback_plan
         return rollback_plan(self, transaction_id)

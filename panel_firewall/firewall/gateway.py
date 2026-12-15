@@ -360,6 +360,9 @@ class Gateway:
                 cursor = res.get("nextCursor")
                 if not cursor:
                     break
+        from panel_firewall.firewall.world import TOOL_SCHEMA
+        if (self.fw.policy.raw.get("world") or {}).get("simulate"):
+            tools.append(dict(TOOL_SCHEMA))    # Panel's own read-only simulator (policy `world: {simulate: true}`); never reaches an upstream
         self._warn_bypass(tools)
         if self.on_tools:
             self.on_tools(tools)
@@ -378,6 +381,22 @@ class Gateway:
             return
         await self.send_client({"jsonrpc": "2.0", "id": mid, "result": result})
 
+    async def _world_simulate(self, args: dict) -> dict:
+        """Answered by Panel itself: judged against the live ledger, executes nothing, records nothing (world.py)."""
+        import json as _json
+
+        from panel_firewall.firewall.types import FirewallError
+        try:
+            rep = await asyncio.get_running_loop().run_in_executor(self._pool, self.fw.world.simulate, args.get("plan"), self.session)
+        except FirewallError as e:
+            return text_result(f"world.simulate: {e}", True)
+        lines = ["SIMULATION ONLY. Nothing was executed or recorded."]
+        for s in rep["steps"]:
+            lines.append(f"step {s['step']} {s['tool']}: {s['would'].upper()}" + ("".join(f"\n  - {x}" for x in s.get("explanation", s["reasons"]))))
+        lines.append("All steps would pass." if rep["ok"] else f"First problem: step {rep['first_breach']['step']} ({rep['first_breach']['rule']})."
+                     if rep["first_breach"] else "Some steps would be held for a human.")
+        return text_result("\n".join(lines), False, {"status": "simulated"}, structured=_json.loads(_json.dumps(rep)))
+
     async def _tools_call_inner(self, msg: dict) -> dict:
         p = msg.get("params")
         if not isinstance(p, dict) or not isinstance(p.get("name"), str) or not p["name"]:
@@ -389,6 +408,8 @@ class Gateway:
             return text_result("BLOCKED by Panel: tool arguments must be a JSON object. Nothing was executed.", True)
         meta = p.get("_meta") if isinstance(p.get("_meta"), dict) else {}
         name = p["name"]
+        if name in ("world_simulate", "world.simulate") and (self.fw.policy.raw.get("world") or {}).get("simulate"):
+            return await self._world_simulate(args)
         if not self.passthrough and name not in self.exposed:
             await self._all_tools()                      # the client may not have listed first
         internal = self.exposed.get(name, ("", name))[1] if not self.passthrough else name

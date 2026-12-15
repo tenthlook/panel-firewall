@@ -69,6 +69,15 @@ class Ledger:
         self._db.execute("PRAGMA busy_timeout=15000")
         self._db.executescript(SCHEMA)
 
+    def fork(self) -> "Ledger":
+        """A private in-memory copy of this ledger as of now (a consistent snapshot via the SQLite backup API, which only READS the source).
+        Everything is in it: events, accumulators, reservations, taint, policy records. Writes to the copy never reach this ledger."""
+        f = Ledger(":memory:", clock=self.clock)
+        with self._lock:
+            self._db.backup(f._db)
+        f.hold_ttl = self.hold_ttl
+        return f
+
     # ------------------------------------------------------------------ writes
     def append(self, idem_key: str, conversation_id: str, tool: str, event: str, data: dict | None = None) -> int:
         with self._lock:

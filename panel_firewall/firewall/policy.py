@@ -33,6 +33,7 @@ Top-level:
                            reader of the file never has to infer the default; a bundle that says `true` is rejected.)
   max_total_outflow: {amount: n, per_seconds: s, tools: [..]}   money out summed across the listed tools (each tool's own amount_field)
                            in the window, any session; executed total + this amount > n -> block (catches refund+credit+withdraw splits)
+  world: {simulate: true}   expose the read-only `world_simulate` tool so an agent can test a plan against the live limits first (world.py). Off by default.
   taint: {sensitive_fields, external_sends, workspace}   reading a sensitive field blocks a later external send in the same conversation (see taint.py). `taint: {}` = defaults.
   anomaly: {min_calls, hold_severity, enabled}   learned baselines + anomaly flags (see anomaly.py); a hold only when hold_severity is set
   telemetry: bool          opt in (default false) to anonymized exploit signatures (see telemetry.py)
@@ -78,7 +79,7 @@ RULE_KEYS = {"require_consent","taint", "effects", "allowed", "risk", "required_
              "consent_over_rows", "protected", "consent_if", "block_if", "rate_limit", "max_total_amount", "sql",
              "path_args", "allowed_roots", "sql_arg", "note", "duplicate_guard", "consent_sql_kinds", "entity_velocity", "fail_posture"}
 TOP_KEYS = {"rollback","transactions","capture_state", "version", "name", "mode", "reviewed", "receipts", "actions", "sql", "consent_wait_seconds", "database",
-            "session", "ledger", "connectors", "enforce_mode", "circuit_breaker", "max_total_outflow", "telemetry", "anomaly", "default_allow", "approval_ttl_seconds", "taint"}
+            "session", "ledger", "connectors", "enforce_mode", "circuit_breaker", "max_total_outflow", "telemetry", "anomaly", "default_allow", "approval_ttl_seconds", "taint", "world"}
 POSTURES = ("closed", "open")
 # a rule that does ANY of these can move money or change data: it is never allowed to fail open
 CONSEQUENTIAL_KEYS = {"max_amount", "consent_over_amount", "max_total_amount", "max_rows", "consent_over_rows", "sql_arg", "consent_sql_kinds",
@@ -138,6 +139,8 @@ def _parse_policy(raw: dict, sha: str = "") -> Policy:
     unknown = set(raw) - TOP_KEYS
     if unknown:
         raise FirewallError(f"policy: unknown top-level keys {sorted(unknown)}")
+    if "world" in raw and (not isinstance(raw["world"], dict) or set(raw["world"]) - {"simulate"} or not isinstance(raw["world"].get("simulate", False), bool)):
+        raise FirewallError("world: expected {simulate: true|false}")
     if "taint" in raw:
         from panel_firewall.firewall import taint as _taint
         _taint.validate(raw["taint"] if raw["taint"] is not None else {})
