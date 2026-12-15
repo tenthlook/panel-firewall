@@ -18,6 +18,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from panel_firewall.firewall.types import canonical, sha256_hex
@@ -32,6 +33,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_execution ON events(idem_key) WHERE event 
 CREATE TABLE IF NOT EXISTS tx_accumulators (   -- running aggregates per open transaction: exact (Decimal text), updated in the SAME write as the step
   txid TEXT NOT NULL, field TEXT NOT NULL, n INTEGER NOT NULL, sum TEXT NOT NULL, min TEXT, max TEXT, bad INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (txid, field));
+CREATE TABLE IF NOT EXISTS reservations (   -- a step's cumulative delta, taken in the SAME write as the check that admitted it; released on failure/denial
+  idem_key TEXT PRIMARY KEY, owner TEXT NOT NULL, ts REAL NOT NULL, conversation_id TEXT NOT NULL, tool TEXT NOT NULL,
+  amount REAL, txid TEXT, fields TEXT NOT NULL, args TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active');   -- state: active | unknown (outcome unknown: keeps counting)
 CREATE TABLE IF NOT EXISTS policy_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT NOT NULL, version TEXT NOT NULL, text TEXT NOT NULL,
   valid_from REAL NOT NULL,     -- valid time: when this policy was in force in the real world
@@ -86,7 +90,7 @@ class Ledger:
                 self._db.execute("ROLLBACK")
                 raise
 
-    def append_step(self, idem_key: str, conversation_id: str, tool: str, event: str, data: dict, txid: str, fields: set, executed: bool) -> int:
+    def append_step(self, idem_key: str, conversation_id: str, tool: str, event: str, data: dict, txid: str, fields: set, executed: bool, release: tuple | None = None) -> int:
         """Append a transaction step AND fold it into the transaction's running aggregates in one SQLite write transaction, so the accumulator
         can never disagree with the events (no staleness, nothing to invalidate). Only executed steps are folded in."""
         from decimal import Decimal
@@ -97,6 +101,8 @@ class Ledger:
             try:
                 cur = self._db.execute("INSERT INTO events(ts, idem_key, conversation_id, tool, event, data) VALUES (?,?,?,?,?,?)",
                                        (self.clock(), idem_key, conversation_id, tool, event, canonical(data or {})))
+                if release:      # the reservation stops counting in the SAME write that makes the step count: never both, never neither
+                    self._db.execute("DELETE FROM reservations WHERE idem_key=? AND owner=? AND state='active'", release)
                 args = data.get("args") if isinstance(data.get("args"), dict) else {}
                 for f in (fields if executed else ()):
                     if f not in args or args[f] is None: continue
@@ -115,6 +121,71 @@ class Ledger:
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
+
+    # ------------------------------------------------------------------ reservations (atomic check + reserve)
+    @contextmanager
+    def exclusive(self):
+        """One SQLite write transaction (BEGIN IMMEDIATE) around a check and its reservation. Other threads AND other processes on the same
+        ledger file wait here, so no two checks can read the same totals. Only reads and `reserve()` may run inside."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+
+    def reserve(self, idem_key: str, owner: str, conversation_id: str, tool: str, amount, txid, fields: dict, args: dict) -> bool:
+        """Take the reservation (call inside `exclusive()`). False when this key already holds one (a concurrent retry of the same action)."""
+        cur = self._db.execute("INSERT OR IGNORE INTO reservations(idem_key, owner, ts, conversation_id, tool, amount, txid, fields, args) VALUES (?,?,?,?,?,?,?,?,?)",
+                               (idem_key, owner, self.clock(), conversation_id, tool, amount, txid, canonical(fields), canonical(args)))
+        return cur.rowcount == 1
+
+    def release(self, idem_key: str, owner: str) -> None:
+        """Give an unexecuted reservation back (blocked later, denied, held for a human, failed). A no-op for one that is gone or was marked unknown."""
+        with self._lock:
+            self._db.execute("DELETE FROM reservations WHERE idem_key=? AND owner=? AND state='active'", (idem_key, owner))
+
+    def mark_reservation_unknown(self, idem_key: str, owner: str) -> None:
+        """The call may or may not have happened (timeout): keep counting it. It is never retried automatically, so it is never released."""
+        with self._lock:
+            self._db.execute("UPDATE reservations SET state='unknown' WHERE idem_key=? AND owner=?", (idem_key, owner))
+
+    def active_reservations(self) -> list[dict]:
+        return [dict(zip(("idem_key", "tool", "amount", "state"), r)) for r in self._rows("SELECT idem_key, tool, amount, state FROM reservations ORDER BY ts")]
+
+    _NOT_EXECUTED = "NOT EXISTS (SELECT 1 FROM events e WHERE e.idem_key = r.idem_key AND e.event = 'executed')"
+
+    def reserved_for(self, tool: str, since_ts: float, conversation_id: str | None = None, exclude_key: str | None = None) -> list[tuple[float, float | None]]:
+        """(ts, amount) of reservations of `tool` that have not yet become an executed event: counted exactly like executed actions."""
+        q, a = f"SELECT r.ts, r.amount FROM reservations r WHERE r.tool=? AND r.ts>? AND r.idem_key != ? AND {self._NOT_EXECUTED}", [tool, since_ts, exclude_key or ""]
+        if conversation_id is not None:
+            q, a = q + " AND r.conversation_id=?", a + [conversation_id]
+        return [(r[0], r[1]) for r in self._rows(q + " ORDER BY r.ts", a)]
+
+    def reserved_with_field(self, tool: str, field: str, value, since_ts: float, exclude_key: str | None = None) -> list[float]:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", field):
+            return []
+        v = value if isinstance(value, (int, float, str)) and not isinstance(value, bool) else json.dumps(value)
+        q = f"SELECT r.ts FROM reservations r WHERE r.tool=? AND r.ts>? AND r.idem_key != ? AND json_extract(r.args, ?) = ? AND {self._NOT_EXECUTED} ORDER BY r.ts"
+        return [r[0] for r in self._rows(q, (tool, since_ts, exclude_key or "", f'$."{field}"', v))]
+
+    def reserved_tx_aggregates(self, txid: str, fields: set, exclude_key: str | None = None) -> dict:
+        """The not-yet-recorded steps of an open transaction, folded like the accumulators: {field: {n, sum, min, max, bad}}."""
+        from decimal import Decimal
+        out: dict = {}
+        for (fj,) in self._rows("SELECT r.fields FROM reservations r WHERE r.txid=? AND r.idem_key != ?", (txid, exclude_key or "")):
+            for f, v in json.loads(fj).items():
+                if f not in fields:
+                    continue
+                d = Decimal(v)
+                o = out.setdefault(f, {"n": 0, "sum": Decimal(0), "min": None, "max": None, "bad": 0})
+                o["n"] += 1
+                o["sum"] += d
+                o["min"] = d if o["min"] is None else min(o["min"], d)
+                o["max"] = d if o["max"] is None else max(o["max"], d)
+        return out
 
     def tx_aggregates(self, txid: str, fields: set) -> dict:
         from decimal import Decimal

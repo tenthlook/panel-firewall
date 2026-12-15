@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
+from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
+from decimal import Decimal
 
 from panel_firewall.firewall import anomaly, telemetry
 from panel_firewall.firewall.connector import Connector
@@ -21,6 +25,7 @@ from panel_firewall.firewall.policy import (
 )
 from panel_firewall.firewall.receipts import Signer, make_receipt
 from panel_firewall.firewall.types import (
+    ENFORCE_MODES as ENFORCE,
     ALLOW,
     BLOCK,
     NEEDS_CONSENT,
@@ -62,6 +67,7 @@ class Firewall:
         self.capture_state = capture_state if capture_state is not None else policy.raw.get("capture_state", self.mode == "shadow")
         from panel_firewall.firewall.transactions import TransactionManager
         self.transactions = TransactionManager(self)
+        self._resv: ContextVar = ContextVar("panel_reservation", default=None)   # per call: {"key", "owner"} of the reservation this call holds
 
     def rollback_plan(self, transaction_id):
         from panel_firewall.firewall.rollback import rollback_plan
@@ -96,24 +102,60 @@ class Firewall:
     def _state(self, tool: str, now: float, action: Action | None = None) -> LedgerState:
         rule = self.policy.rule_for(tool) or {}
         w = window_needed(rule)
-        st = LedgerState(self.ledger.executed_for(tool, now - w) if w else [])
+        led = self.ledger
+        me = action.key() if action is not None else None       # an action never counts against itself (a concurrent retry of the same key)
+        # "Committed" = executed + reserved: a reservation is a step that passed its check and has not finished yet. Counting it is what makes
+        # N parallel calls see each other.
+        st = LedgerState(led.executed_for(tool, now - w) + led.reserved_for(tool, now - w, None, me) if w else [])
         conv = action.conversation_id if action is not None else None
         if w and conv is not None and any((rule.get(k) or {}).get("cross_session", True) is False for k in ("rate_limit", "max_total_amount")):
-            st.executed_conv = self.ledger.executed_for(tool, now - w, conv)
+            st.executed_conv = led.executed_for(tool, now - w, conv) + led.reserved_for(tool, now - w, conv, me)
         ev = rule.get("entity_velocity")
         if ev and action is not None and isinstance(action.args, dict) and action.args.get(ev["field"]) not in (None, ""):
-            st.entity = self.ledger.executed_with_field(tool, ev["field"], action.args[ev["field"]], now - float(ev["per_seconds"]))
+            since = now - float(ev["per_seconds"])
+            st.entity = led.executed_with_field(tool, ev["field"], action.args[ev["field"]], since) + led.reserved_with_field(tool, ev["field"], action.args[ev["field"]], since, me)
         if action is not None and uses_aggregates(rule):
-            st.tx_acc = self._tx_acc()
+            st.tx_acc = self._tx_acc(me)
         dg = rule.get("duplicate_guard")
         if dg and action is not None and isinstance(action.args, dict) and action.args.get(dg["field"]) not in (None, ""):
-            st.same_field = self.ledger.executed_with_field(tool, dg["field"], action.args[dg["field"]], now - float(dg["within_seconds"]))
+            since = now - float(dg["within_seconds"])
+            st.same_field = led.executed_with_field(tool, dg["field"], action.args[dg["field"]], since) + led.reserved_with_field(tool, dg["field"], action.args[dg["field"]], since, me)
         return st
 
-    def _tx_acc(self) -> dict:
-        """Running aggregates of the EXECUTED steps of the open transaction (exact accumulators kept in the ledger; blocked / pending attempts never count)."""
+    def _tx_acc(self, exclude_key: str | None = None) -> dict:
+        """Running aggregates of the EXECUTED steps of the open transaction (exact accumulators kept in the ledger; blocked / pending attempts
+        never count) plus the steps that hold a reservation but have not been recorded yet."""
         txid = self.transactions.current.get()
-        return self.ledger.tx_aggregates(txid, self.transactions.agg_fields) if txid and self.transactions.agg_fields else {}
+        if not (txid and self.transactions.agg_fields):
+            return {}
+        acc = self.ledger.tx_aggregates(txid, self.transactions.agg_fields)
+        for f, r in self.ledger.reserved_tx_aggregates(txid, self.transactions.agg_fields, exclude_key).items():
+            a = acc.get(f)
+            if a is None:
+                acc[f] = r
+            else:
+                lo = [x for x in (a["min"], r["min"]) if x is not None]
+                hi = [x for x in (a["max"], r["max"]) if x is not None]
+                acc[f] = {"n": a["n"] + r["n"], "sum": a["sum"] + r["sum"], "min": min(lo) if lo else None, "max": max(hi) if hi else None, "bad": a["bad"]}
+        return acc
+
+    def _needs_reservation(self, tool: str, rule: dict | None) -> bool:
+        """True when this tool's verdict depends on what OTHER calls have done (a cumulative / rate / velocity / duplicate / aggregate rule)."""
+        mo = self.policy.raw.get("max_total_outflow")
+        if mo and tool in mo["tools"]:
+            return True
+        rule = rule or {}
+        return any(k in rule for k in ("rate_limit", "max_total_amount", "entity_velocity", "duplicate_guard")) or uses_aggregates(rule)
+
+    def _reservation_fields(self, action: Action) -> dict:
+        from panel_firewall.firewall.expr import to_decimal
+        out = {}
+        for f in self.transactions.agg_fields:
+            if f in action.args and action.args[f] is not None:
+                d = to_decimal(action.args[f])
+                if d is not None:
+                    out[f] = str(d)
+        return out
 
     # -------------------------------------------------------------- cross-tool outflow
     def _outflow_reasons(self, action: Action, now: float) -> list[str]:
@@ -127,8 +169,8 @@ class Firewall:
         if amt is None or amt < 0 or amt != amt or amt == float("inf"):
             return [f"total outflow: '{(self.policy.rule_for(action.tool) or {}).get('amount_field', 'amount')}' is missing or not a finite "
                     f"non-negative number, so it cannot be counted against the outflow cap"]
-        since = now - float(mo["per_seconds"])
-        total = sum(a or 0 for t in mo["tools"] for _ts, a in self.ledger.executed_for(t, since))
+        since, me = now - float(mo["per_seconds"]), action.key()
+        total = sum(a or 0 for t in mo["tools"] for _ts, a in self.ledger.executed_for(t, since) + self.ledger.reserved_for(t, since, None, me))
         if total + amt > mo["amount"]:
             return [f"total outflow: {total + amt:g} across {', '.join(mo['tools'])} in {mo['per_seconds']:g}s would exceed {mo['amount']:g}"]
         return []
@@ -217,12 +259,20 @@ class Firewall:
         try:
             txid = self.transactions.select(action) if isinstance(action.args, dict) and isinstance(action.tool, str) else None
             token = self.transactions.current.set(txid)
+            holder: dict = {}
+            rtoken = self._resv.set(holder)
             try:
                 out = self._handle(action)
                 if txid:
-                    self.transactions.record(txid, action, out)
+                    self.transactions.record(txid, action, out, (holder["key"], holder["owner"]) if holder else None)
                 return out
             finally:
+                if holder:      # every path that did not execute (blocked, held, failed, crashed) gives the reservation back; no-op if already released
+                    try:
+                        self.ledger.release(holder["key"], holder["owner"])
+                    except Exception:
+                        log.exception("could not release reservation")
+                self._resv.reset(rtoken)
                 self.transactions.current.reset(token)
         except Exception as e:  # fail closed
             log.exception("engine exception")
@@ -283,10 +333,20 @@ class Firewall:
         try:
             if self._breaker() and self._risk(action.tool, conn) != "read" and led.freeze_state() is not None:
                 return self._blocked(action, key, ["circuit breaker: writes are frozen after repeated blocked actions until a human unfreezes (usepanel unfreeze)"], trip=False)
-            out_reasons = self._outflow_reasons(action, now)    # before the per-tool rules; folded into the verdict so shadow mode records it too
-            v = conn.validate(action, self.policy, self._state(action.tool, now, action), now)
-            if out_reasons:
-                v = Verdict(BLOCK, out_reasons + (v.reasons if v.decision == BLOCK else []))
+            # Check and reservation are ONE write (BEGIN IMMEDIATE): other threads and processes wait here, so each check sees every
+            # earlier admitted call's delta. A call that would breach fails HERE, not later at record time.
+            reserving = (self.mode in ENFORCE and self._risk(action.tool, conn) != "read" and not skip_cache
+                         and self._needs_reservation(action.tool, self.policy.rule_for(action.tool)))
+            with (led.exclusive() if reserving else nullcontext()):
+                out_reasons = self._outflow_reasons(action, now)    # before the per-tool rules; folded into the verdict so shadow mode records it too
+                v = conn.validate(action, self.policy, self._state(action.tool, now, action), now)
+                if out_reasons:
+                    v = Verdict(BLOCK, out_reasons + (v.reasons if v.decision == BLOCK else []))
+                if reserving and v.decision != BLOCK:
+                    holder, owner = self._resv.get(), uuid.uuid4().hex
+                    if led.reserve(key, owner, action.conversation_id, action.tool, self._amount(action), self.transactions.current.get(),
+                                   self._reservation_fields(action), action.args) and holder is not None:
+                        holder.update(key=key, owner=owner)
         except Exception as e:
             return self._blocked(action, key, [f"validation failed ({type(e).__name__}: {e}); blocked for safety"])
         anoms, asev = anomaly.check(self.policy, led, action, key, now)
@@ -413,6 +473,9 @@ class Firewall:
         after = self._capture_after(conn, action, res)
         if not res.ok and res.unknown:   # may or may not have happened: leave the key 'claimed' (no automatic retry)
             led.append(key, action.conversation_id, action.tool, "unknown_outcome", {"action_sha": sha, "error": res.error})
+            h = self._resv.get()
+            if h:
+                led.mark_reservation_unknown(h["key"], h["owner"])      # it may have happened: keep counting it
             return Outcome("failed", v, res, idempotency_key=key,
                            receipt=self._receipt(action, key, rv or v, "failed", res.result_id, before_state=before, after_state=after) if self.capture_state else None)
         if not res.ok:

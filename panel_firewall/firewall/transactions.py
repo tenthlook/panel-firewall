@@ -110,12 +110,12 @@ class TransactionManager:
         self._event(txid, 'transaction_started', {'session': action.conversation_id, 'expected_steps': [], 'automatic': True})
         return txid
 
-    def record(self, txid, action, outcome):
+    def record(self, txid, action, outcome, release=None):
         self.fw.ledger.append_step('tx:' + txid, action.conversation_id, action.tool, 'transaction_attempt', {
             'transaction_id': txid, 'tool': action.tool, 'args': action.args, 'action_key': action.key(),
             'status': outcome.status, 'service': action.tool.split('.', 1)[0].split('__', 1)[0],
             'identifiers': {k: v for k, v in action.args.items() if k.endswith('_id')}},
-            txid, self.agg_fields, outcome.status == 'executed')
+            txid, self.agg_fields, outcome.status == 'executed', release)
 
     def get(self, txid, open_status='partial'):
         events = self._events(txid)
