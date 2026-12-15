@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS events (
   tool TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_key ON events(idem_key, seq);
 CREATE INDEX IF NOT EXISTS events_conv ON events(conversation_id, seq);
+CREATE INDEX IF NOT EXISTS events_conv_event ON events(conversation_id, event, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS one_execution ON events(idem_key) WHERE event = 'executed';
 CREATE TABLE IF NOT EXISTS tx_accumulators (   -- running aggregates per open transaction: exact (Decimal text), updated in the SAME write as the step
   txid TEXT NOT NULL, field TEXT NOT NULL, n INTEGER NOT NULL, sum TEXT NOT NULL, min TEXT, max TEXT, bad INTEGER NOT NULL DEFAULT 0,
@@ -342,6 +343,15 @@ class Ledger:
         rows = self._rows(q + " ORDER BY seq LIMIT ?", (*a, limit))
         return [{"seq": r[0], "ts": r[1], "idem_key": r[2], "conversation_id": r[3], "tool": r[4], "event": r[5],
                  "data": json.loads(r[6])} for r in rows]
+
+    def has_event(self, idem_key: str, event: str) -> bool:
+        return bool(self._rows("SELECT 1 FROM events WHERE idem_key=? AND event=? LIMIT 1", (idem_key, event)))
+
+    def recent_events(self, conversation_id: str, event: str, since_ts: float, limit: int = 25) -> list[dict]:
+        """Newest first: this conversation's `event` rows at or after `since_ts`. Bounded: a long conversation never costs a per-call scan of its whole history."""
+        rows = self._rows("SELECT seq, ts, idem_key, conversation_id, tool, event, data FROM events WHERE conversation_id=? AND event=? AND ts>=? ORDER BY seq DESC LIMIT ?",
+                          (conversation_id, event, since_ts, limit))
+        return [{"seq": r[0], "ts": r[1], "idem_key": r[2], "conversation_id": r[3], "tool": r[4], "event": r[5], "data": json.loads(r[6])} for r in rows]
 
     def consent_state(self, idem_key: str) -> str | None:
         """pending | approved | denied | None (never needed consent)."""

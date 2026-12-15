@@ -96,15 +96,11 @@ class TransactionManager:
         identifiers = {k: v for k, v in action.args.items() if k.endswith('_id')}
         service = action.tool.split('.', 1)[0].split('__', 1)[0]
         groups = self.settings.get('related_services', [])
-        for e in reversed(self.fw.ledger.events(conversation_id=action.conversation_id, limit=10**6)):
-            if e['event'] != 'transaction_attempt':
-                continue
-            if self.fw.clock() - e['ts'] > self.window:
-                break
+        for e in self.fw.ledger.recent_events(action.conversation_id, 'transaction_attempt', self.fw.clock() - self.window):
             d = e['data']
             related = service == d['service'] or any(service in g and d['service'] in g for g in groups)
             related = related or any(d.get('identifiers', {}).get(k) == v for k, v in identifiers.items())
-            if related and not any(x['event'] == 'transaction_ended' for x in self._events(d['transaction_id'])):
+            if related and not self.fw.ledger.has_event('tx:' + d['transaction_id'], 'transaction_ended'):
                 return d['transaction_id']
         txid = 'auto-' + uuid4().hex
         self._event(txid, 'transaction_started', {'session': action.conversation_id, 'expected_steps': [], 'automatic': True})

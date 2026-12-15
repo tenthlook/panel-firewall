@@ -1,6 +1,6 @@
 from panel_firewall.firewall.connector import Connector
 from panel_firewall.firewall.types import Action, ActionSchema, Result
-from tests.fw_helpers import make_fw
+from tests.fw_helpers import act, make_fw
 
 
 class RefundConnector(Connector):
@@ -92,3 +92,21 @@ def test_final_state_checks_initial_preconditions():
     tx = run_refund(fw)
     assert tx.status == 'failed'
     assert any('precondition currency' in reason for reason in tx.inconsistencies)
+
+
+def test_per_call_cost_does_not_grow_with_conversation_history():
+    """Found at HEAD while re-measuring latency: transaction grouping parsed the WHOLE history of a conversation on every call (O(n) per call, O(n^2) per
+    conversation), taking the handle() median from 0.4 ms to ~17 ms after 1,000 calls. The per-call read must be bounded."""
+    from panel_firewall.firewall.ledger import Ledger
+    fw = make_fw()
+    parsed = []
+    orig = Ledger.events
+    Ledger.events = lambda self, *a, **k: (lambda r: (parsed.append(len(r)), r)[1])(orig(self, *a, **k))
+    try:
+        for i in range(400):
+            fw.handle(act(amount=1, key=f"k{i}"))
+        parsed.clear()
+        fw.handle(act(amount=1, key="late"))
+    finally:
+        Ledger.events = orig
+    assert sum(parsed) < 50, f"handle() parsed {sum(parsed)} ledger rows for one call after 400 calls in the conversation"
