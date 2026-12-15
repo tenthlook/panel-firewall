@@ -28,11 +28,13 @@ class SqlAnalysis:
     kind: str | None = None
     tables: list[str] = field(default_factory=list)
     rows: int | None = None
+    table_rows: int | None = None      # rows in the target table, from `schema` metadata or a live COUNT(*)
+    rows_kind: str | None = None       # "counted" (live COUNT of the WHERE) | "estimated" (schema metadata, unique key) | "upper_bound" (whole table)
     block: list[str] = field(default_factory=list)
     consent: list[str] = field(default_factory=list)
 
     def facts(self) -> dict:
-        return {"rows": self.rows, "sql_kind": self.kind, "tables": self.tables,
+        return {"rows": self.rows, "sql_kind": self.kind, "tables": self.tables, "table_rows": self.table_rows, "rows_kind": self.rows_kind,
                 "block_reasons": self.block, "consent_reasons": self.consent}
 
 
@@ -124,23 +126,39 @@ def analyze(sql: str, settings: dict | None = None, count_rows=None) -> SqlAnaly
     try:
         if kind in ("update", "delete"):
             where = stmt.args.get("where")
-            if where is None:
-                out.block.append(f"{kind.upper()} without a WHERE clause is not allowed")
-                return out
-            if _constant_true(where):
-                out.block.append(f"{kind.upper()} with an always-true WHERE is the same as no WHERE; not allowed")
+            target = stmt.this
+            if isinstance(target, exp.Table):
+                total = _table_total(target.name.lower(), cfg.get("schema"), count_rows)
+                out.table_rows = total
+            else:
+                total = None
+            tname = target.name.lower() if isinstance(target, exp.Table) else "?"
+            if where is None or _constant_true(where):
+                # Unbounded: every row. The refusal says how many that is, so the agent (and the human reading the receipt) can see the size.
+                out.rows, out.rows_kind = total, "upper_bound"
+                size = f"an estimated {total} of {total} rows in '{tname}'" if total is not None else f"every row in '{tname}' (the row count is unknown)"
+                why = "without a WHERE clause" if where is None else "with an always-true WHERE (the same as no WHERE)"
+                out.block.append(f"{kind.upper()} {why} would affect {size}; not allowed")
                 return out
             if _arg(stmt, "from") or _arg(stmt.this, "joins") or _arg(stmt, "using"):
                 out.block.append(f"{kind.upper()} with FROM/JOIN is not supported by the row counter; use a simple WHERE")
                 return out
-            target = stmt.this
             if not isinstance(target, exp.Table):
                 out.block.append("the statement target could not be determined")
                 return out
-            sel = exp.select("COUNT(*)").from_(target.copy()).where(where.this.copy())
-            if _arg(stmt, "with"):               # keep the statement's CTEs so the count sees the same rows
-                _set_with(sel, _arg(stmt, "with").copy())
-            out.rows = _count(count_rows, sel.sql(dialect="sqlite"), out)
+            if count_rows is None and total is not None and cfg.get("schema"):
+                out.rows, out.rows_kind = _estimate_from_schema(where, tname, total, cfg["schema"])
+            else:
+                sel = exp.select("COUNT(*)").from_(target.copy()).where(where.this.copy())
+                if _arg(stmt, "with"):               # keep the statement's CTEs so the count sees the same rows
+                    _set_with(sel, _arg(stmt, "with").copy())
+                out.rows, out.rows_kind = _count(count_rows, sel.sql(dialect="sqlite"), out), "counted"
+            frac = cfg.get("max_affected_fraction")
+            if frac is not None and out.rows is not None and total:
+                share = out.rows / total
+                if share > float(frac):
+                    lead = "up to " if out.rows_kind == "upper_bound" else "an estimated "
+                    out.block.append(f"{kind.upper()} would affect {lead}{out.rows} of {total} rows in '{tname}' ({share:.0%}); the limit is {float(frac):.0%}")
         elif kind == "insert":
             src = stmt.args.get("expression")
             if isinstance(src, exp.Values):
@@ -155,6 +173,48 @@ def analyze(sql: str, settings: dict | None = None, count_rows=None) -> SqlAnaly
     except (SqlglotError, KeyError, AttributeError, RecursionError) as e:
         out.block.append(f"could not analyse the statement ({type(e).__name__}); blocked for safety")
     return out
+
+
+def _table_total(table: str, schema, count_rows) -> int | None:
+    """Rows in `table`: the `schema` metadata when it lists the table (no database touched), else a live COUNT(*), else unknown."""
+    meta = ((schema or {}).get("tables") or {})
+    entry = next((v for k, v in meta.items() if str(k).lower() == table), None)
+    if isinstance(entry, dict) and isinstance(entry.get("rows"), int) and not isinstance(entry.get("rows"), bool) and entry["rows"] >= 0:
+        return entry["rows"]
+    if count_rows is not None:
+        try:
+            return int(count_rows('SELECT COUNT(*) FROM "' + table.replace('"', '""') + '"'))
+        except Exception:
+            return None
+    return None
+
+
+def _literal(n) -> bool:
+    return isinstance(n, (exp.Literal, exp.Boolean, exp.Null)) or (isinstance(n, exp.Neg) and isinstance(n.this, exp.Literal))
+
+
+def _estimate_from_schema(where: exp.Where, table: str, total: int, schema: dict) -> tuple[int, str]:
+    """Deterministic estimate with no database: a WHERE that pins a declared-unique column to literals (`id = 7`, `id IN (1,2,3)`, alone or as an
+    AND term) touches at most that many rows; anything else could touch the whole table, so the bound is the table size."""
+    entry = next((v for k, v in ((schema.get("tables") or {}).items()) if str(k).lower() == table), {}) or {}
+    unique = {str(c).lower() for c in entry.get("unique", [])}
+    terms: list = []
+
+    def flatten(n):
+        if isinstance(n, exp.And):
+            flatten(n.left); flatten(n.right)
+        else:
+            terms.append(n)
+    flatten(where.this)
+    best = None
+    for n in terms:
+        if isinstance(n, exp.EQ) and isinstance(n.left, exp.Column) and n.left.name.lower() in unique and _literal(n.right):
+            best = 1 if best is None else min(best, 1)
+        elif isinstance(n, exp.In) and isinstance(n.this, exp.Column) and n.this.name.lower() in unique and n.expressions and all(_literal(e) for e in n.expressions):
+            best = len(n.expressions) if best is None else min(best, len(n.expressions))
+    if best is not None:
+        return min(best, total), "estimated"
+    return total, "upper_bound"
 
 
 class RowCountUnavailable(Exception):

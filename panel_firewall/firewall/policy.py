@@ -39,7 +39,10 @@ Top-level:
                            (for example order_id) inside the window -> needs_consent (a human may approve it). A missing field blocks.
   consent_sql_kinds: [..]  parsed SQL statement kinds (select, insert, update, delete) that always need a human, however few
                            rows they touch. Opt-in; a statement the guard blocks stays blocked.
-  sql: {...}               SQL guard settings (see sqlguard.py)
+  sql: {...}               SQL guard settings (see sqlguard.py). Besides protected_tables / allowed_statements / allow_create:
+                           schema: {tables: {name: {rows: n, unique: [col, ..]}}}  table sizes and unique columns, so row counts can be estimated with no database;
+                           max_affected_fraction: 0..1   an UPDATE/DELETE that would touch more than this share of the table -> block, saying how many of how many.
+                           A write with no WHERE (or an always-true one) is always blocked, and the refusal states the table's row count.
 
 Top-level (optional): circuit_breaker: {blocks: 3, per_seconds: 60}   N enforced blocks inside T seconds freeze every non-read tool
   until a human unfreezes with the PIN (`usepanel unfreeze`). Absent = off; `circuit_breaker: {}` = the defaults (3 blocks / 60 s).

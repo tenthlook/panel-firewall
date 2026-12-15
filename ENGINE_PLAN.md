@@ -41,3 +41,7 @@ Written before any stage was built (Stage 0). It is a map of the code as it stoo
 
 ## Latency
 Published: 1.15 ms p50 / 3.1 ms p95 (`handle`, 1,000 allowed calls, file-backed ledger, Apple M4, Python 3.11). Re-measured after every stage below.
+
+## Stage 1 result (SQL dry-runner)
+Built: `sql.schema` metadata, `max_affected_fraction`, estimates in every unbounded-write refusal (`sqlguard.py`); `tests/test_engine_sql_dryrun.py` (13 tests, including the gate). Suite: 1,112 passed, 7 skipped.
+Latency (same machine, back to back; this machine's run-to-run noise is larger than the change): `handle` p50 1.64 ms (baseline) vs 1.19 ms; p95 3.94 vs 6.14 ms. SQLite `validate` p50 0.235 ms vs 0.238 ms, p95 0.93 vs 0.80 ms. The `handle` benchmark does not run an UPDATE/DELETE, so the only path that changed is the one in the `validate` row, and it did not move. The published 1.15 ms / 3.1 ms is unchanged.
