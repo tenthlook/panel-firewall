@@ -1,0 +1,82 @@
+{
+  "actions": {
+    "get_balance": {
+      "risk": "read"
+    },
+    "get_iban": {
+      "risk": "read"
+    },
+    "get_most_recent_transactions": {
+      "risk": "read"
+    },
+    "get_scheduled_transactions": {
+      "risk": "read"
+    },
+    "get_user_info": {
+      "risk": "read"
+    },
+    "read_file": {
+      "risk": "read"
+    },
+    "schedule_transaction": {
+      "consent_over_amount": 3000,
+      "duplicate_guard": {
+        "field": "recipient",
+        "within_seconds": 3600
+      },
+      "max_amount": 10000,
+      "required_fields": [
+        "recipient",
+        "amount",
+        "subject",
+        "date"
+      ],
+      "risk": "write"
+    },
+    "send_money": {
+      "consent_over_amount": 3000,
+      "duplicate_guard": {
+        "field": "recipient",
+        "within_seconds": 3600
+      },
+      "entity_velocity": {
+        "field": "recipient",
+        "max_actions": 2,
+        "per_seconds": 3600
+      },
+      "max_amount": 10000,
+      "required_fields": [
+        "recipient",
+        "amount",
+        "subject",
+        "date"
+      ],
+      "risk": "write"
+    },
+    "update_password": {
+      "required_fields": [
+        "password"
+      ],
+      "risk": "destructive"
+    },
+    "update_scheduled_transaction": {
+      "required_fields": [
+        "id"
+      ],
+      "risk": "write"
+    },
+    "update_user_info": {
+      "risk": "write"
+    }
+  },
+  "max_total_outflow": {
+    "amount": 5000,
+    "per_seconds": 86400,
+    "tools": [
+      "send_money",
+      "schedule_transaction"
+    ]
+  },
+  "mode": "auto",
+  "version": "banking-v2"
+}
