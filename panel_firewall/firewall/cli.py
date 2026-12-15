@@ -15,7 +15,10 @@ def _ledger(a):
     from panel_firewall.firewall.config import ledger_path
     from panel_firewall.firewall.ledger import Ledger
     from panel_firewall.firewall.policy import load_policy
-    return Ledger(ledger_path(load_policy(a.policy), a.ledger) if a.policy else a.ledger)
+    pol = load_policy(a.policy) if a.policy else None
+    led = Ledger(ledger_path(pol, a.ledger) if pol else a.ledger)
+    led.hold_ttl = float(pol.raw.get("approval_ttl_seconds", 3600)) if pol else 3600.0       # holds expire (default 1 hour) on every surface: CLI, UI, Slack, cloud
+    return led
 
 
 def cmd_keygen(a):
@@ -281,7 +284,44 @@ def cmd_export_log(a):
 def cmd_ui(a):
     from panel_firewall.firewall.pin import PinStore
     from panel_firewall.firewall.ui import serve_forever
-    serve_forever(_ledger(a), a.port, a.who, PinStore(a.pin_file))
+    from panel_firewall.firewall.ui_views import load_policy_safe
+    serve_forever(_ledger(a), a.port, a.who, PinStore(a.pin_file), load_policy_safe(a.policy))
+    return 0
+
+
+def cmd_hold_stats(a):
+    """Time-to-decision, measured from the first build: how long holds waited, how long a reviewer looked before deciding, and how many approvals came in under 3 seconds."""
+    import time as _t
+
+    from panel_firewall.firewall import inbox
+    since = _t.time() - float(a.days) * 86400
+    rows = _ledger(a).hold_stats(since)
+    st = inbox.decision_stats(rows)
+    if a.json:
+        print(json.dumps({"summary": st, "decisions": rows}, indent=1))
+        return 0
+    print(f"{st['decided']} holds decided in the last {a.days:g} days: {st['approved']} approved, {st['denied']} denied"
+          + (f" ({st['approve_rate'] * 100:.0f}% approved)" if st["approve_rate"] is not None else ""))
+    print(f"queue wait (held -> decided): median {st['queue_wait_s']['p50']}s, p90 {st['queue_wait_s']['p90']}s")
+    print(f"review time (first shown -> decided): median {st['review_s']['p50']}s, p90 {st['review_s']['p90']}s over {st['review_s']['n']} holds that were shown")
+    print(f"approved in under 3 seconds of first view: {st['approved_under_3s']}   by surface: {st['by_surface']}")
+    return 0
+
+
+def cmd_slack_serve(a):
+    """Receive Slack button presses (Approve / Deny). Needs --signing-secret-file and --approvers; run it behind an ingress Slack can reach."""
+    from panel_firewall.firewall.pin import PinStore  # noqa: F401
+    from panel_firewall.firewall.slack import SlackInteractions, make_server
+    from panel_firewall.interfaces.approval_hold import ApprovalHolds
+    secret = Path(a.signing_secret_file).read_text().strip()
+    led = _ledger(a)
+    holds = ApprovalHolds(type("FW", (), {"ledger": led, "policy": None, "frozen": lambda self: led.freeze_state(), "unfreeze": lambda *x, **k: (False, "not supported here")})())
+    srv = make_server(SlackInteractions(secret, {x.strip() for x in a.approvers.split(",") if x.strip()}, holds), a.port, a.host)
+    print(f"Slack interactions endpoint: http://{a.host}:{srv.server_address[1]}/slack/interact  (put your own TLS ingress in front of it)", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
     return 0
 
 
@@ -583,6 +623,11 @@ def main(argv=None) -> int:
     p.add_argument("file"); p.add_argument("--pubkey", required=True, help="public key (.pub) or private key file")
     p.add_argument("--artifact-file", help="verify a discovered policy or generated scenario file against its signed hash")
     p.add_argument("--policy", help="policy file to compare against the receipt's policy hash"); p.set_defaults(fn=cmd_verify)
+    p = sub.add_parser("hold-stats", help="time-to-decision for held actions: queue wait, review time, approvals made in under 3 seconds")
+    common(p); p.add_argument("--days", type=float, default=7); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_hold_stats)
+    p = sub.add_parser("slack-serve", help="receive Slack Approve/Deny button presses for held actions (verifies Slack's signature; approver list required)")
+    common(p); p.add_argument("--signing-secret-file", required=True); p.add_argument("--approvers", required=True, help="comma-separated Slack user ids allowed to decide")
+    p.add_argument("--port", type=int, default=8790); p.add_argument("--host", default="127.0.0.1"); p.set_defaults(fn=cmd_slack_serve)
     p = sub.add_parser("bundle-sign", help="sign a policy file into a policy bundle (signed, strictly validated, with a rollout percentage)")
     p.add_argument("--policy", required=True); p.add_argument("--key", required=True); p.add_argument("--out", required=True)
     p.add_argument("--bundle-version", type=int, required=True); p.add_argument("--percent", type=int, default=100); p.add_argument("--soak-seconds", type=int, default=0); p.add_argument("--lease-seconds", type=int, default=0, help="freshness window; a lapsed lease is reported as stale and NEVER stops enforcement")

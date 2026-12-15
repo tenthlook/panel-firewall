@@ -24,6 +24,7 @@ from panel_firewall.firewall.policy import (
     window_needed,
 )
 from panel_firewall.firewall.receipts import Signer, make_receipt
+from panel_firewall.firewall.schema import clean_actor
 from panel_firewall.firewall.types import (
     ENFORCE_MODES as ENFORCE,
     ALLOW,
@@ -68,6 +69,7 @@ class Firewall:
         from panel_firewall.firewall.transactions import TransactionManager
         self.transactions = TransactionManager(self)
         self.on_internal_error = None      # callable() set by a BundleStore: counts evaluation crashes so a bad bundle is taken out by itself
+        self.ledger.hold_ttl = float(policy.raw.get("approval_ttl_seconds", 3600))
         self._resv: ContextVar = ContextVar("panel_reservation", default=None)   # per call: {"key", "owner"} of the reservation this call holds
 
     def rollback_plan(self, transaction_id):
@@ -292,6 +294,17 @@ class Firewall:
 
     # -------------------------------------------------------------- main entry
     def handle(self, action: Action) -> Outcome:
+        t0 = time.perf_counter_ns()
+        out = self._handle_inner(action)
+        try:
+            fc = out.status == "blocked" and any(r.startswith(("internal error", "validation failed")) for r in out.verdict.reasons)
+            self.ledger.record_metric(action.tool if isinstance(action.tool, str) else "?", (time.perf_counter_ns() - t0) // 1000, out.status, fc,
+                                      bool(out.result and getattr(out.result, "unknown", False)))
+        except Exception:
+            pass
+        return out
+
+    def _handle_inner(self, action: Action) -> Outcome:
         try:
             txid = self.transactions.select(action) if isinstance(action.args, dict) and isinstance(action.tool, str) else None
             token = self.transactions.current.set(txid)
@@ -418,9 +431,9 @@ class Firewall:
             ap = led.approved_for(key, sha)
             if ap is None:
                 aid = approval_id(key)
-                if led.consent_state(key) != "pending":
+                if led.consent_state(key) != "pending" or led.hold_expired(key):     # an expired hold is replaced by a fresh one, never silently revived
                     led.append(key, action.conversation_id, action.tool, "pending",
-                               {"approval_id": aid, "action_sha": sha, "args": action.args, "reasons": v.reasons})
+                               {"approval_id": aid, "action_sha": sha, "args": action.args, "reasons": v.reasons, "actor": clean_actor(action.actor)})
                     telemetry.record_verdict(self.policy, self.ledger, action, v.reasons, "needs_consent", self.clock())
                 ap = self._wait_for_approval(key, sha)
                 if ap is None:

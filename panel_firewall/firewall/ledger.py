@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS tx_accumulators (   -- running aggregates per open tr
 CREATE TABLE IF NOT EXISTS reservations (   -- a step's cumulative delta, taken in the SAME write as the check that admitted it; released on failure/denial
   idem_key TEXT PRIMARY KEY, owner TEXT NOT NULL, ts REAL NOT NULL, conversation_id TEXT NOT NULL, tool TEXT NOT NULL,
   amount REAL, txid TEXT, fields TEXT NOT NULL, args TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active');   -- state: active | unknown (outcome unknown: keeps counting)
+CREATE TABLE IF NOT EXISTS metrics (   -- operational telemetry for the health view: NOT evidence, not hash-chained, safe to prune
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, tool TEXT NOT NULL, latency_us INTEGER NOT NULL, status TEXT NOT NULL,
+  fail_closed INTEGER NOT NULL DEFAULT 0, unknown INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS metrics_ts ON metrics(ts);
 CREATE TABLE IF NOT EXISTS policy_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT NOT NULL, version TEXT NOT NULL, text TEXT NOT NULL,
   valid_from REAL NOT NULL,     -- valid time: when this policy was in force in the real world
@@ -57,6 +61,7 @@ class Ledger:
     def __init__(self, path: str | Path = ":memory:", clock=time.time):
         self.path, self.clock = str(path), clock
         self._lock = threading.RLock()
+        self.hold_ttl: float | None = None     # seconds a hold stays approvable (policy `approval_ttl_seconds`); None = no expiry
         self.guard = None      # set by pin.ApprovalGate: when present, approvals need a valid single-use PIN token
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=15)
         if self.path != ":memory:":
@@ -298,19 +303,22 @@ class Ledger:
                 raise
 
     def _approve_locked(self, aid, who, deny, reason, token, proof=None) -> tuple[bool, str]:
-        row = self._db.execute("""SELECT idem_key, conversation_id, tool, data FROM events WHERE event='pending'
+        row = self._db.execute("""SELECT idem_key, conversation_id, tool, data, ts FROM events WHERE event='pending'
                                   AND json_extract(data,'$.approval_id')=? ORDER BY seq DESC LIMIT 1""", (aid,)).fetchone()
         if not row:
             return False, f"no pending action with id {aid}"
-        key, conv, tool, data = row
+        key, conv, tool, data, held_ts = row
         st = self.consent_state(key)
         if st != "pending":
             return False, f"action {aid} is already {st}"
+        if not deny and self.hold_ttl and self.clock() - held_ts > self.hold_ttl:
+            return False, f"refused: this hold expired {int(self.clock() - held_ts - self.hold_ttl)}s ago; it was waiting too long to be a reliable decision. The agent must retry to raise a fresh one"
         sha = json.loads(data)["action_sha"]
         extra: dict = dict(proof or {})      # e.g. the Panel Cloud decision's nonce and signature (verified by the caller)
-        if extra.get("cloud_nonce") and self._db.execute("""SELECT 1 FROM events WHERE event IN ('approved','denied')
-                                                         AND json_extract(data,'$.cloud_nonce')=? LIMIT 1""", (extra["cloud_nonce"],)).fetchone():
-            return False, "refused: this cloud decision was already used"
+        for nk in ("cloud_nonce", "slack_nonce"):
+            if extra.get(nk) and self._db.execute(f"""SELECT 1 FROM events WHERE event IN ('approved','denied')
+                                                         AND json_extract(data,'$.{nk}')=? LIMIT 1""", (extra[nk],)).fetchone():
+                return False, "refused: this remote decision was already used"
         if self.guard is not None and not deny:
             why = self.guard.check_token(token, aid, sha, deny)
             if why:
@@ -391,10 +399,66 @@ class Ledger:
         for r in self._rows("SELECT idem_key FROM events WHERE event='pending' GROUP BY idem_key"):
             if self.consent_state(r[0]) == "pending" and not self.prior_execution(r[0]):
                 ev = [e for e in self.events(idem_key=r[0]) if e["event"] == "pending"][-1]
+                exp = ev["ts"] + self.hold_ttl if self.hold_ttl else None
                 out.append({"approval_id": ev["data"]["approval_id"], "tool": ev["tool"], "ts": ev["ts"],
                             "conversation_id": ev["conversation_id"], "args": ev["data"].get("args"),
-                            "reasons": ev["data"].get("reasons", []), "action_sha": ev["data"]["action_sha"]})
+                            "reasons": ev["data"].get("reasons", []), "action_sha": ev["data"]["action_sha"],
+                            "actor": ev["data"].get("actor"), "expires_at": exp, "expired": bool(exp and self.clock() > exp)})
         return sorted(out, key=lambda p: p["ts"])
+
+    def hold_expired(self, idem_key: str) -> bool:
+        """True when the latest pending event of this key is older than the hold TTL (it can no longer be approved)."""
+        if not self.hold_ttl:
+            return False
+        r = self._rows("SELECT ts FROM events WHERE idem_key=? AND event='pending' ORDER BY seq DESC LIMIT 1", (idem_key,))
+        return bool(r) and self.clock() - r[0][0] > self.hold_ttl
+
+    # ------------------------------------------------------------------ approval-latency instrumentation (measured from the first build)
+    def record_view(self, approval_id: str, surface: str) -> bool:
+        """First time a human-facing surface (ui, slack, cli, cloud) shows this hold: one `hold_viewed` event, so time-to-decision is measurable. Idempotent per (hold, surface)."""
+        with self._lock:
+            row = self._db.execute("""SELECT idem_key, conversation_id, tool, ts FROM events WHERE event='pending' AND json_extract(data,'$.approval_id')=? ORDER BY seq DESC LIMIT 1""", (approval_id,)).fetchone()
+            if not row or self.consent_state(row[0]) != "pending":
+                return False
+            if self._db.execute("""SELECT 1 FROM events WHERE idem_key=? AND event='hold_viewed' AND json_extract(data,'$.surface')=? AND seq > (SELECT MAX(seq) FROM events WHERE idem_key=? AND event='pending') LIMIT 1""",
+                                (row[0], surface, row[0])).fetchone():
+                return False
+            self.append(row[0], row[1], row[2], "hold_viewed", {"approval_id": approval_id, "surface": surface})
+            return True
+
+    def hold_stats(self, since_ts: float = 0.0) -> list[dict]:
+        """One row per decided hold: when it was held, first shown, decided; by whom and where; and the two durations that matter."""
+        out = []
+        for key, aid, ts, tool in self._rows("SELECT idem_key, json_extract(data,'$.approval_id'), ts, tool FROM events WHERE event='pending' AND ts>=? ORDER BY seq", (since_ts,)):
+            d = self._rows("""SELECT event, ts, data FROM events WHERE idem_key=? AND event IN ('approved','denied') AND seq > (SELECT MAX(seq) FROM events x WHERE x.idem_key=? AND x.event='pending' AND x.ts<=?) ORDER BY seq LIMIT 1""", (key, key, ts))
+            if not d:
+                continue
+            v = self._rows("SELECT MIN(ts) FROM events WHERE idem_key=? AND event='hold_viewed' AND ts>=?", (key, ts))
+            viewed = v[0][0] if v and v[0][0] is not None else None
+            data = json.loads(d[0][2])
+            out.append({"approval_id": aid, "tool": tool, "held_at": ts, "first_viewed_at": viewed, "decided_at": d[0][1], "decision": d[0][0],
+                        "surface": data.get("surface", "unknown"), "queue_wait_s": round(d[0][1] - ts, 3),
+                        "review_s": None if viewed is None else round(max(0.0, d[0][1] - viewed), 3)})
+        return out
+
+    # ------------------------------------------------------------------ operational metrics (enforcement health)
+    def record_metric(self, tool: str, latency_us: int, status: str, fail_closed: bool, unknown: bool) -> None:
+        try:
+            with self._lock:
+                self._db.execute("INSERT INTO metrics(ts, tool, latency_us, status, fail_closed, unknown) VALUES (?,?,?,?,?,?)",
+                                 (self.clock(), tool, latency_us, status, int(fail_closed), int(unknown)))
+        except Exception:
+            pass      # telemetry must never affect a decision
+
+    def health(self, since_ts: float = 0.0) -> dict:
+        rows = self._rows("SELECT latency_us, status, fail_closed, unknown FROM metrics WHERE ts>=? ORDER BY latency_us", (since_ts,))
+        n = len(rows)
+        pct = lambda p: round(rows[min(n - 1, int(p / 100 * (n - 1) + 0.5))][0] / 1000, 3) if n else None
+        by = {}
+        for _l, st, _fc, _u in rows:
+            by[st] = by.get(st, 0) + 1
+        return {"calls": n, "p50_ms": pct(50), "p99_ms": pct(99), "max_ms": round(rows[-1][0] / 1000, 3) if n else None, "by_status": by,
+                "fail_closed": sum(r[2] for r in rows), "timeouts_or_unknown": sum(r[3] for r in rows)}
 
     def executed_for(self, tool: str, since_ts: float, conversation_id: str | None = None) -> list[tuple[float, float | None]]:
         """(ts, amount) of EXECUTED actions of `tool`. Across the whole ledger (every session) unless `conversation_id` is given."""

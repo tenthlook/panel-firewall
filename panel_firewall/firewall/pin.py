@@ -222,9 +222,11 @@ class ApprovalGate:
     """The one place a human decision gets into the ledger. `pin` is typed by the human (terminal) or submitted in the UI form."""
     def __init__(self, ledger, store: PinStore | None = None):
         self.ledger, self.store = ledger, store or PinStore()
+        if ledger.hold_ttl is None:
+            ledger.hold_ttl = 3600.0          # holds expire on every surface; the policy's approval_ttl_seconds overrides this where the policy is known
         ledger.guard = self.store            # from now on this ledger object refuses approvals without a valid token
 
-    def decide(self, approval_id: str, who: str, pin: str | None, deny: bool = False, reason: str = "") -> tuple[bool, str]:
+    def decide(self, approval_id: str, who: str, pin: str | None, deny: bool = False, reason: str = "", surface: str = "cli") -> tuple[bool, str]:
         action_sha = self.ledger.pending_action_sha(approval_id)
         if action_sha is None:
             return False, f"no pending action with id {approval_id}"
@@ -234,4 +236,4 @@ class ApprovalGate:
                 raise PinError("the approval PIN is required")
             self.store.verify(pin)
             token = self.store.mint(approval_id, action_sha, deny=False)
-        return self.ledger.approve(approval_id, who, deny=deny, reason=reason, token=token)
+        return self.ledger.approve(approval_id, who, deny=deny, reason=reason, token=token, proof={"surface": surface})

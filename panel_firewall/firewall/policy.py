@@ -28,6 +28,7 @@ Rule keys (all optional except where noted), per action name under `actions:`:
   entity_velocity: {field, max_actions: n, per_seconds: s}   the same value of args[field] (e.g. customer_id) already in n EXECUTED calls
                            of this tool in the window, in any session -> block. A missing field blocks.
 Top-level:
+  approval_ttl_seconds: n   how long a hold stays approvable (default 3600). An expired hold cannot be approved; the agent's retry raises a fresh one.
   default_allow: false     explicit, optional, and `false` is the only accepted value: an action the policy does not list is blocked. (Spelled out so a
                            reader of the file never has to infer the default; a bundle that says `true` is rejected.)
   max_total_outflow: {amount: n, per_seconds: s, tools: [..]}   money out summed across the listed tools (each tool's own amount_field)
@@ -72,7 +73,7 @@ RULE_KEYS = {"require_consent","taint", "effects", "allowed", "risk", "required_
              "consent_over_rows", "protected", "consent_if", "block_if", "rate_limit", "max_total_amount", "sql",
              "path_args", "allowed_roots", "sql_arg", "note", "duplicate_guard", "consent_sql_kinds", "entity_velocity", "fail_posture"}
 TOP_KEYS = {"rollback","transactions","capture_state", "version", "name", "mode", "reviewed", "receipts", "actions", "sql", "consent_wait_seconds", "database",
-            "session", "ledger", "connectors", "enforce_mode", "circuit_breaker", "max_total_outflow", "telemetry", "anomaly", "default_allow"}
+            "session", "ledger", "connectors", "enforce_mode", "circuit_breaker", "max_total_outflow", "telemetry", "anomaly", "default_allow", "approval_ttl_seconds"}
 POSTURES = ("closed", "open")
 # a rule that does ANY of these can move money or change data: it is never allowed to fail open
 CONSEQUENTIAL_KEYS = {"max_amount", "consent_over_amount", "max_total_amount", "max_rows", "consent_over_rows", "sql_arg", "consent_sql_kinds",
@@ -221,6 +222,10 @@ def _parse_policy(raw: dict, sha: str = "") -> Policy:
                 and all(isinstance(mo.get(x), (int, float)) and not isinstance(mo.get(x), bool) and math.isfinite(mo[x]) and mo[x] > 0 for x in ("amount", "per_seconds"))
                 and isinstance(mo.get("tools"), list) and mo["tools"] and all(isinstance(t, str) and t for t in mo["tools"])):
             raise FirewallError("policy: max_total_outflow needs a positive amount, a positive per_seconds and a non-empty list of tools")
+    if "approval_ttl_seconds" in raw:
+        t = raw["approval_ttl_seconds"]
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or not 10 <= t <= 7 * 86400:
+            raise FirewallError("policy: approval_ttl_seconds must be a number between 10 and 604800")
     if "anomaly" in raw:
         from panel_firewall.firewall.anomaly import validate_config
         validate_config(raw["anomaly"])

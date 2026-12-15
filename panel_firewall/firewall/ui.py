@@ -25,45 +25,26 @@ from panel_firewall.firewall.ledger import Ledger
 from panel_firewall.firewall.pin import ApprovalGate, PinError, PinStore
 from panel_firewall.firewall.types import FirewallError
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Panel approvals</title>
-<style>body{font:14px system-ui;margin:2rem;max-width:62rem}h2{margin-top:2rem}.card{border:1px solid #888;border-radius:6px;padding:.7rem;margin:.6rem 0}
-pre{white-space:pre-wrap;word-break:break-word;margin:.3rem 0}button{margin-right:.5rem;padding:.3rem .8rem}.dim{color:#666}
-li{font-family:ui-monospace,monospace;font-size:12px;margin:.15rem 0}</style></head><body>
-<h1>Panel approvals</h1><p class="dim">Local only. Approving here is the ONLY way a held action runs; the agent cannot approve its own calls.</p>
-<h2>Pending</h2><div id="pending">loading...</div><h2>Live feed</h2><ul id="feed"></ul>
-<p><a id="export" href="#">Export receipts (JSON)</a></p>
-<script>
-const T=new URLSearchParams(location.search).get('t')||'';let last=0;
-const H={'X-Panel-Token':T};
-const el=(t,txt,c)=>{const e=document.createElement(t);if(txt!==undefined)e.textContent=txt;if(c)e.className=c;return e};
-async function api(p,o){const r=await fetch(p,Object.assign({headers:H},o||{}));return r.json()}
-async function decide(id,what,pin,msg){const r=await api('/api/'+what+'/'+id,{method:'POST',headers:Object.assign({'Content-Type':'application/json'},H),body:JSON.stringify({pin:pin||''})});
- if(!r.ok&&msg)msg.textContent=r.message||r.error||'refused';load()}
-async function load(){if(document.activeElement&&document.activeElement.tagName==='INPUT')return;const p=await api('/api/pending');const box=document.getElementById('pending');box.textContent='';
- if(!p.pending||!p.pending.length)box.append(el('p','Nothing waiting.','dim'));
- for(const a of (p.pending||[])){const c=el('div',undefined,'card');c.append(el('b',a.tool+'  ['+a.approval_id+']'));
-  c.append(el('pre','args: '+JSON.stringify(a.args,null,1)));c.append(el('pre','why held: '+(a.reasons||[]).join('; ')));
-  const pin=el('input');pin.type='password';pin.placeholder='Approval PIN';pin.autocomplete='off';pin.setAttribute('aria-label','Approval PIN');
-  const msg=el('span',undefined,'dim');
-  const ap=el('button','Approve');ap.onclick=()=>decide(a.approval_id,'approve',pin.value,msg);const dn=el('button','Deny');dn.onclick=()=>decide(a.approval_id,'deny','',msg);
-  c.append(pin,ap,dn,msg);box.append(c)}
- const f=await api('/api/feed?since='+last);const ul=document.getElementById('feed');
- for(const e of (f.events||[])){last=Math.max(last,e.seq);ul.prepend(el('li',new Date(e.ts*1000).toISOString()+'  '+e.event+'  '+e.tool+'  '+e.idem_key.slice(0,14)+' '+(e.data.reasons?e.data.reasons.join('; '):'')))}}
-document.getElementById('export').onclick=async(ev)=>{ev.preventDefault();const r=await api('/api/receipts');
- const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(r,null,2)],{type:'application/json'}));a.download='panel-receipts.json';a.click()};
-load();setInterval(load,2000);
-</script></body></html>"""
+from panel_firewall.firewall.ui_page import PAGE
 
 HOST_RE = re.compile(r"^(127\.0\.0\.1|localhost)(:\d+)?$")
 
 
+UNLOCK_SECONDS = 300
+
+
 def make_server(ledger: Ledger, port: int = 8765, approver: str | None = None, host: str = "127.0.0.1",
-                token: str | None = None, pin_store: PinStore | None = None) -> ThreadingHTTPServer:
+                token: str | None = None, pin_store: PinStore | None = None, policy=None, clock=None) -> ThreadingHTTPServer:
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise FirewallError("the Panel UI binds to localhost only")
     token = token or secrets.token_urlsafe(24)
     who_default = approver or getpass.getuser()
     gate = ApprovalGate(ledger, pin_store)
+    clock = clock or ledger.clock
+    unlocked_until = [0.0]
+    if policy is not None and getattr(policy, "raw", None):
+        ledger.hold_ttl = float(policy.raw.get("approval_ttl_seconds", 3600))
+    from panel_firewall.firewall import inbox, ui_views
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):  # quiet
@@ -98,18 +79,43 @@ def make_server(ledger: Ledger, port: int = 8765, approver: str | None = None, h
                 return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
             if not self._auth():
                 return
+            q = parse_qs(u.query)
             if u.path == "/api/pending":
                 return self._send(200, {"pending": ledger.pending()})
+            if u.path == "/api/inbox":
+                items = [inbox.enrich(ledger, policy, h) if policy else {**h, "cumulative": [], "reversibility": {"kind": "unclassified", "badge": "Undo not defined", "preview": None, "note": "Start the UI with --policy to see limits and undo."},
+                                                                          "diff": inbox.diff(ledger, h), "rule": "policy", "reason_text": h.get("reasons", []), "cumulative_breach": False} for h in ledger.pending()]
+                return self._send(200, {"items": items, "unlocked": clock() < unlocked_until[0], "unlocked_for": max(0, int(unlocked_until[0] - clock())),
+                                        "stats": inbox.decision_stats(ledger.hold_stats(clock() - 7 * 86400))})
+            if u.path == "/api/timeline":
+                return self._send(200, ui_views.receipt_timeline(ledger, clock()))
+            if u.path == "/api/evidence":
+                body, ctype = ui_views.evidence(ledger, (q.get("format") or ["json"])[0])
+                return self._send(200, body.encode(), ctype)
+            if u.path == "/api/rollback":
+                return self._send(200, ui_views.rollback_view(ledger, policy) if policy else {"transactions": [], "error": "start the UI with --policy"})
+            if u.path == "/api/policy":
+                at = float(q["at"][0]) if q.get("at") and re.fullmatch(r"\d+(\.\d+)?", q["at"][0]) else None
+                return self._send(200, ui_views.policy_view(ledger, policy, at, (q.get("a") or [None])[0], (q.get("b") or [None])[0]))
+            if u.path == "/api/health":
+                return self._send(200, ui_views.health_view(ledger, clock()))
             if u.path == "/api/feed":
-                since = int((parse_qs(u.query).get("since") or ["0"])[0] or 0)
+                since = int((q.get("since") or ["0"])[0] or 0)
                 return self._send(200, {"events": [e for e in ledger.events(since_seq=since, limit=200) if e["event"] != "receipt"]})
             if u.path == "/api/receipts":
                 return self._send(200, {"receipts": ledger.receipts()})
             self._send(404, {"error": "not found"})
 
+        def _body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(n) or b"{}") if n else {}
+
         def do_POST(self):
             if not self._guard() or not self._auth():
                 return
+            path = urlparse(self.path).path
+            if path in ("/api/unlock", "/api/lock") or path.startswith(("/api/viewed/", "/api/decide/")):
+                return self._post_inbox(path)
             m = re.fullmatch(r"/api/(approve|deny)/([0-9a-f]{10})", urlparse(self.path).path)
             if not m:
                 return self._send(404, {"error": "not found"})
@@ -127,13 +133,53 @@ def make_server(ledger: Ledger, port: int = 8765, approver: str | None = None, h
                 return self._send(code, {"ok": False, "message": str(e), "retry_after": int(e.locked_for)})
             self._send(200 if ok else 409, {"ok": ok, "message": msg, "who": who})
 
+        def _post_inbox(self, path):
+            try:
+                body = self._body()
+            except (ValueError, json.JSONDecodeError):
+                return self._send(400, {"error": "bad json"})
+            if path == "/api/lock":
+                unlocked_until[0] = 0.0
+                return self._send(200, {"ok": True})
+            if path == "/api/unlock":
+                try:
+                    pin_store_.verify(body.get("pin") if isinstance(body.get("pin"), str) else "")
+                except PinError as e:
+                    return self._send(429 if e.locked_for else 403, {"ok": False, "message": str(e), "retry_after": int(e.locked_for)})
+                unlocked_until[0] = clock() + UNLOCK_SECONDS
+                return self._send(200, {"ok": True, "unlocked_for": UNLOCK_SECONDS})
+            aid = path.rsplit("/", 1)[1]
+            if not re.fullmatch(r"[0-9a-f]{10}", aid):
+                return self._send(404, {"error": "not found"})
+            if path.startswith("/api/viewed/"):
+                return self._send(200, {"ok": True, "recorded": ledger.record_view(aid, "ui")})
+            # /api/decide/<id>: approve and deny take EXACTLY the same path, the same fields and the same checks
+            decision, sha = body.get("decision"), body.get("action_sha")
+            if decision not in ("approve", "deny"):
+                return self._send(400, {"ok": False, "message": "decision must be approve or deny"})
+            if clock() >= unlocked_until[0]:
+                return self._send(403, {"ok": False, "message": "locked: enter the approval PIN once to decide holds in this session", "locked": True})
+            bound = ledger.pending_action_sha(aid)
+            if bound is None:
+                return self._send(409, {"ok": False, "message": f"no pending action with id {aid}"})
+            if sha != bound:       # what the person saw is not what is pending any more: nothing is decided
+                return self._send(409, {"ok": False, "message": "the held action changed since this page loaded; reload and review it again"})
+            who = body.get("who") if isinstance(body.get("who"), str) and body.get("who").strip() else who_default
+            try:
+                token = None if decision == "deny" else pin_store_.mint(aid, bound, deny=False)
+                ok, msg = ledger.approve(aid, who, deny=(decision == "deny"), reason=str(body.get("reason") or "")[:300], token=token, proof={"surface": "ui"})
+            except PinError as e:
+                return self._send(403, {"ok": False, "message": str(e)})
+            self._send(200 if ok else 409, {"ok": ok, "message": msg, "decision": decision, "who": who})
+
+    pin_store_ = gate.store
     srv = ThreadingHTTPServer((host, port), H)
     srv.panel_token = token  # type: ignore[attr-defined]
     return srv
 
 
-def serve_forever(ledger: Ledger, port: int, approver: str | None = None, pin_store: PinStore | None = None) -> None:
-    srv = make_server(ledger, port, approver, pin_store=pin_store)
+def serve_forever(ledger: Ledger, port: int, approver: str | None = None, pin_store: PinStore | None = None, policy=None) -> None:
+    srv = make_server(ledger, port, approver, pin_store=pin_store, policy=policy)
     print(f"Panel UI: http://127.0.0.1:{srv.server_address[1]}/?t={srv.panel_token}", flush=True)
     try:
         srv.serve_forever()
@@ -141,7 +187,7 @@ def serve_forever(ledger: Ledger, port: int, approver: str | None = None, pin_st
         pass
 
 
-def start_background(ledger: Ledger, port: int = 0, approver: str | None = None, pin_store: PinStore | None = None):
-    srv = make_server(ledger, port, approver, pin_store=pin_store)
+def start_background(ledger: Ledger, port: int = 0, approver: str | None = None, pin_store: PinStore | None = None, policy=None, clock=None):
+    srv = make_server(ledger, port, approver, pin_store=pin_store, policy=policy, clock=clock)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
