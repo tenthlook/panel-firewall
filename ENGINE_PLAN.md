@@ -1,0 +1,43 @@
+# Engine plan: what already exists, and what each stage adds
+
+Written before any stage was built (Stage 0). It is a map of the code as it stood at commit `7acc7fd`, so each stage extends what is there and does not replace it. File references are to `panel_firewall/firewall/`.
+
+## Stage 0 inventory
+
+### 1. Cumulative spend ledger (shipped; its concurrency semantics are not touched by any stage)
+- **What it is.** `tx_accumulators` (`ledger.py`): exact running aggregates (`n`, `sum`, `min`, `max`, `bad`, stored as Decimal text) per `(txid, field)`, folded in **in the same SQLite write** as the step (`Ledger.append_step`). `reservations` (`ledger.py`): a step's delta is taken in the **same `BEGIN IMMEDIATE` write as the check** (`Firewall._handle`, `led.exclusive()` + `led.reserve`), so concurrent callers each see every earlier admitted call. `max_total_amount`, `rate_limit`, `entity_velocity`, `max_total_outflow` and the `sum()/count()/min()/max()` expressions (`expr.py`) read it.
+- **Evidence it works.** `usepanel demo --split` admits exactly 5 of 8 $40 refunds against a $200 hourly cap; the 24-thread and 6-process race tests pass.
+- **Keyed by.** transaction id (`auto-...` ids are inferred from a shared service prefix or shared `*_id` values inside a 60 s window, so two unrelated services in one conversation get **different** transactions).
+- **What it makes redundant in the plan.** The "cumulative ledger" item, entirely. Stage 2 (taint) is built on this table, not beside it. Because accumulators are keyed by transaction, taint is keyed by **conversation** (the trajectory), using the same table and the same write.
+
+### 2. Ed25519 receipts, hash chain, signed checkpoints (shipped)
+- `receipts.py`: every decision gets a signed receipt (Ed25519, via `tenthlook-core`), linked to the previous one (`prev`), with a trace hash over the RFC 8785 canonical detail. Checkpoints and `spec/panel_verify.py` verify offline.
+- Schema is frozen and versioned: `schema.py` `SCHEMA_VERSION = "1.1.0"`, `spec/SCHEMA.md`, `spec/schema.history.json`, `tests/test_schema_freeze.py`.
+- **Already carried per receipt:** `policy_sha256` (signed, in the core receipt) and `detail.policy = {sha256, version, valid_from, recorded_at}` (a pointer into the bi-temporal `policy_versions` table). So "which policy was active" is **already in every receipt**.
+- **What it makes redundant.** Most of Stage 5. See "Stage 5" below: only what the policy hash does *not* cover is added.
+
+### 3. Rollback plans, compensating transactions, before/after state capture (shipped Dec 1)
+- `rollback.py` (planner: compensatable vs irreversible steps), `state_capture.py` plus connector `capture_state` / `capture_result`, `transactions.py` (cross-step verification, `invariants`, signed `panel.transaction` summary receipts). Rollback plan interface is public (`spec/interfaces/rollback-plan.md`).
+- **What it makes redundant.** The "rollback" and "state capture" items. Stage 7 (the Stripe twin) **extends** state capture; it does not replace it.
+
+### 4. Found while reading (not in the three items you named, but they change the plan)
+| Plan item | What already exists | Consequence |
+|---|---|---|
+| Stage 1, SQL dry-runner | `sqlguard.py`: sqlglot AST analysis, blocks DELETE/UPDATE with no WHERE or an always-true WHERE, multi-statement, DDL, protected tables; counts affected rows with a read-only `SELECT COUNT(*)` of the same WHERE; `max_rows` / `consent_over_rows` rules; executor re-enforces the cap inside a transaction and installs a SQLite authorizer. `sqlglot==30.33.0` is already pinned. | **Stage 1 is mostly built.** The gaps are: (a) the refusal for a missing WHERE carries **no row estimate**; (b) there is **no fraction-of-table threshold**; (c) estimation needs a live database, with no schema-metadata path. Stage 1 adds only those three. |
+| Stage 2, taint | `taint: untrusted` is an accepted rule key in `policy.py` but is **not used anywhere** (a stub). | Stage 2 is new. The stub is left alone; the new rule uses its own names. |
+| Stage 3, counterexamples | Reasons are strings; some carry numbers (`cumulative 240 in 3600s would exceed 200`, `would affect 5 rows; the maximum is 3`), several do not (`DELETE without a WHERE clause is not allowed`, `rate limit...`). No structured field. | Stage 3 adds a structured `counterexample` next to the string, built from the numbers each check already computes. |
+| Stage 4, simulate | `simulation.py`: offline scenarios against the real firewall with **a fresh ledger per scenario**, run by a human from the CLI. Not callable by an agent; not a copy of live state. | Stage 4 adds a copy-on-write fork of live accumulator state, callable as a tool. The scenario runner is kept. |
+| Stage 5, model version | see above | one small addition, or none |
+| "Proprietary boundary in LICENSE.md" | There is **no** root `LICENSE.md`. The root `LICENSE` is MIT for everything. `spec/LICENSE.md` says only per-connector inverse semantics are proprietary and that the engine is not covered by the spec licence. | No stage here is placed behind a boundary. Everything stays in the open repo under MIT, which is also what keeps the homepage claim true (anyone can run it). If you want some synthesis work private later, the boundary has to be written first. |
+
+## Stage-by-stage scope (as built)
+1. **SQL dry-runner.** `sql.schema` metadata (`{table: {rows, unique: [..]}}`) and `max_affected_fraction`. Estimate = live count when a database is configured, else the metadata bound. Refusal states the estimate and the table size.
+2. **Taint.** Reads of sensitive fields are recorded in `tx_accumulators` under a conversation-scoped key, in the same write as the step; external sends are checked against it in the same `BEGIN IMMEDIATE` as every other cumulative check.
+3. **Counterexamples.** Structured `counterexample` on every refusal path, string unchanged.
+4. **`world.simulate(plan)`.** Fork the accumulator state in memory, replay, report, discard.
+5. **Receipt version.** Only what the policy hash cannot see (built-in defaults).
+6. **Schema ingestion.** Premise test first; may stop.
+7. **Stripe twin.** In-memory, deterministic.
+
+## Latency
+Published: 1.15 ms p50 / 3.1 ms p95 (`handle`, 1,000 allowed calls, file-backed ledger, Apple M4, Python 3.11). Re-measured after every stage below.

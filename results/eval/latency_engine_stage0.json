@@ -1,0 +1,52 @@
+{
+  "machine": {
+    "model": "Mac16,1",
+    "cpu": "Apple M4",
+    "cores": "10",
+    "ram_gb": 16.0,
+    "os": "26.4.1",
+    "python": "3.11.18",
+    "platform": "macOS-26.4.1-arm64-arm-64bit",
+    "power": "Now drawing from 'Battery Power'",
+    "battery": "-InternalBattery-0 (id=6946915)\t72%; discharging; 3:49 remaining present: true",
+    "load_avg_1m": "{ 9.87 10.24 6.57 }"
+  },
+  "method": "perf_counter_ns around connector.validate(action, policy, LedgerState(), now); 50 warm-up calls discarded; 1000 timed calls per connector cycling through 10 representative actions; 'handle' = Firewall.handle incl. file-backed ledger writes and Ed25519 signing, 1000 distinct allowed calls, fake connector",
+  "validate": {
+    "shopify": {
+      "n": 1000,
+      "median_ms": 0.0124,
+      "p95_ms": 0.0266,
+      "p99_ms": 0.0458,
+      "max_ms": 0.0782
+    },
+    "stripe": {
+      "n": 1000,
+      "median_ms": 0.0056,
+      "p95_ms": 0.0234,
+      "p99_ms": 0.0352,
+      "max_ms": 0.1017
+    },
+    "sqlite": {
+      "n": 1000,
+      "median_ms": 0.2352,
+      "p95_ms": 0.9342,
+      "p99_ms": 1.424,
+      "max_ms": 59.2206
+    },
+    "all_3000": {
+      "n": 3000,
+      "median_ms": 0.0129,
+      "p95_ms": 0.6599,
+      "p99_ms": 1.09,
+      "max_ms": 59.2206
+    }
+  },
+  "handle_allowed_with_ledger_and_signature": {
+    "n": 1000,
+    "median_ms": 1.6441,
+    "p95_ms": 3.9395,
+    "p99_ms": 6.2666,
+    "max_ms": 149.7529
+  }
+}
