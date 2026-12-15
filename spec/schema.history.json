@@ -99,5 +99,57 @@
       "after_state_ref",
       "extensions"
     ]
+  },
+  {
+    "version": "1.2.0",
+    "receipt": [
+      "version",
+      "receipt_id",
+      "timestamp_utc",
+      "subject_type",
+      "artifact_sha256",
+      "policy_sha256",
+      "checker",
+      "verdict",
+      "reasons",
+      "trace_sha256",
+      "prev_receipt_sha256",
+      "pubkey",
+      "signature"
+    ],
+    "checkpoint": [
+      "type",
+      "version",
+      "count",
+      "head",
+      "created",
+      "pubkey",
+      "signature"
+    ],
+    "record": [
+      "schema_version",
+      "action_canon",
+      "tool",
+      "action",
+      "conversation_id",
+      "idempotency_key",
+      "policy_version",
+      "policy",
+      "outcome",
+      "result_id",
+      "approved_by",
+      "timestamp",
+      "transaction_id",
+      "before_state",
+      "after_state",
+      "actor",
+      "enforcement",
+      "invariants_sha256"
+    ],
+    "reserved": [
+      "before_state_ref",
+      "after_state_ref",
+      "extensions"
+    ]
   }
 ]

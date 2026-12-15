@@ -1,6 +1,6 @@
-# Panel Action Record Schema, version 1.1.0
+# Panel Action Record Schema, version 1.2.0
 
-Status: **frozen** for major version 1 (1.1.0 added one optional field, `enforcement`; see Version history). Licence: CC BY 4.0. Companion to [SPEC.md](SPEC.md) (the receipt, chain and checkpoint bytes).
+Status: **frozen** for major version 1 (1.1.0 added `enforcement`; 1.2.0 added `invariants_sha256`; see Version history). Licence: CC BY 4.0. Companion to [SPEC.md](SPEC.md) (the receipt, chain and checkpoint bytes).
 
 The **action record** is the JSON object stored beside every receipt (SPEC.md calls it the *detail record*). The receipt's `trace_sha256` commits to it.
 The same record is four things at once: the contract between the open core and anything that consumes it, the evidence an auditor archives, the input
@@ -12,7 +12,7 @@ The frozen field inventory and its history: [`schema.history.json`](schema.histo
 
 ## 1. Version field
 
-Every record carries `schema_version`, a `MAJOR.MINOR.PATCH` string (this document: `"1.1.0"`). It is inside the hashed record, so it cannot be changed
+Every record carries `schema_version`, a `MAJOR.MINOR.PATCH` string (this document: `"1.2.0"`). It is inside the hashed record, so it cannot be changed
 without breaking `trace_sha256`. A record with no `schema_version` was written before this document existed and MUST be read as `1.0.0` with
 `action_canon = "panel-json-1"` (the two are the same thing).
 
@@ -21,7 +21,7 @@ Three version numbers exist and move independently:
 | What | Where | Today | Governs |
 |---|---|---|---|
 | Receipt format | `version` in the receipt | `1` | the 13 signed fields, signature, chain, checkpoint (SPEC.md) |
-| Action-record schema | `schema_version` in the record | `1.1.0` | this document |
+| Action-record schema | `schema_version` in the record | `1.2.0` | this document |
 | Spec document | header of SPEC.md | `1.0.0` | wording |
 
 ## 2. Action canonicalization
@@ -94,9 +94,15 @@ receipt including its signature; the first receipt points at 64 zeros; a checkpo
 Written by 1.0.0, in order of appearance in `detail.schema.json`:
 
 `schema_version`, `action_canon` (required) - `tool`, `action{tool,args}`, `conversation_id`, `idempotency_key`, `policy_version`, `policy{...}`, `outcome`, `result_id`,
-`approved_by`, `timestamp` (Unix seconds, valid time of the decision), `transaction_id`, `before_state`, `after_state`, `actor`, `enforcement`.
+`approved_by`, `timestamp` (Unix seconds, valid time of the decision), `transaction_id`, `before_state`, `after_state`, `actor`, `enforcement`, `invariants_sha256`.
 
 `enforcement` (1.1.0) is `{status: "unenforced", reason}` and is written **only** when Panel could not decide (an internal error) and the tool's rule says `fail_posture: open`, which is accepted only for read-only tools: the call ran, no decision was made, and this field is how an auditor finds every such call. Its absence means the call was decided under the policy.
+
+`invariants_sha256` (1.2.0) is the SHA-256 of the RFC 8785 canonical JSON of the **effective invariant set**: every limit and default the engine applied to this decision,
+including defaults the policy file does not state (default taint fields and send tools, the SQL guard's built-in statement allow-list, the default circuit-breaker and
+transaction window). `policy.sha256` already names the policy file; this names what the engine added to it, so a release that changes a built-in default is visible in
+the receipts. It is a 64-character lowercase hex string; its absence means the record was written before 1.2.0. Reproduce it with
+`python -m panel_firewall.firewall.invariants policy.yaml`. The verifier does not need to understand it: it is inside the hashed record, so it cannot be changed after signing.
 
 Reserved, not written yet: `before_state_ref`, `after_state_ref`, `extensions`.
 
@@ -128,6 +134,7 @@ keep working on 1.x records: it ignores keys it does not know, and the hash stil
 end-of-life for evidence). A major bump ships with the previous verifier's test vectors still passing.
 
 ## Version history
+* **1.2.0** - added optional `invariants_sha256` (hash of the effective invariant set). No existing field changed; every 1.1.0 and 1.0.0 record is a valid 1.2.0 record.
 * **1.1.0** - added optional `enforcement` (unenforced fail-open reads). No existing field changed; every 1.0.0 record is a valid 1.1.0 record.
 * **1.0.0** - first frozen release.
 

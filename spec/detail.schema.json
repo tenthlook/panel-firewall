@@ -159,6 +159,11 @@
         }
       },
       "description": "Present ONLY when Panel could not decide and a tool whose rule says fail_posture: open ran anyway. Absent means the call was decided under the policy. Added in 1.1.0."
+    },
+    "invariants_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "1.2.0. SHA-256 of the RFC 8785 canonical JSON of the effective invariant set: every limit and default the engine applied, including the defaults the policy file does not state. Absent in records written before 1.2.0."
     }
   }
 }

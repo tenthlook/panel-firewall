@@ -1,5 +1,5 @@
 == sample
-VALID: 9 receipts, chain intact from genesis, head 879793a3e89a689f0aa73aaceb066584932fe69de844a40f7c8af312d8aa9b83
+VALID: 9 receipts, chain intact from genesis, head 930608e84994c1d3e5043f8db9deda43147de67c18b07e50bcbbe0246a2f3b83
 (exit 0)
 == sample-tampered
 BROKEN at receipt index 3 (of 9): signature does not match the receipt (altered, or wrong key)

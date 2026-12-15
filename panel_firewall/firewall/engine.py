@@ -261,13 +261,21 @@ class Firewall:
             self._pol_ref = ref
         return {k: ref[k] for k in ("sha256", "version", "valid_from", "recorded_at")}
 
+    def _invariants_sha(self) -> str:
+        """SHA-256 of the effective invariant set for the policy in force (invariants.py); recomputed only when the active policy object changes."""
+        memo = getattr(self, "_inv_memo", None)
+        if memo is None or memo[0] is not self.policy:
+            from panel_firewall.firewall import invariants
+            memo = self._inv_memo = (self.policy, invariants.digest(self.policy))
+        return memo[1]
+
     def _receipt(self, action: Action, key: str, verdict: Verdict, outcome: str, result_id, approved_by=None, extra=(), before_state=None, after_state=None,
                  unenforced: str | None = None) -> dict | None:
         try:
             ts = self.clock()
             pref = self._policy_ref()
             return self.ledger.append_receipt(key, action.conversation_id, action.tool, lambda prev: make_receipt(
-                self.signer, action, key, self.policy.sha256, self.policy.version, verdict, outcome, result_id, ts, approved_by, prev, extra, before_state, after_state, self.transactions.current.get(), pref, unenforced))
+                self.signer, action, key, self.policy.sha256, self.policy.version, verdict, outcome, result_id, ts, approved_by, prev, extra, before_state, after_state, self.transactions.current.get(), pref, unenforced, self._invariants_sha()))
         except Exception as e:  # the action already happened or was refused; a missing receipt must be visible
             log.error("could not write receipt for %s: %s", key, type(e).__name__)
             return None
