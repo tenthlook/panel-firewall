@@ -3,7 +3,7 @@
 
   python3 panel_verify.py LOG.json [--pubkey BASE64] [--checkpoint CP.json] [--details DETAILS.json] [--json]
 
-LOG.json is a JSON array of receipts, oldest first. Exit 0 = valid, 1 = broken (the first break and why are printed), 2 = unreadable input.
+LOG.json is a JSON array of receipts, oldest first. Exit 0 = valid, 1 = broken (the first break and why are printed), 2 = unreadable input, 3 = intact but written under a record-schema MAJOR version this verifier does not read.
 Ed25519 verification is implemented below from RFC 8032 (slow, ~10 ms per signature, and not constant-time: it handles only public data).
 MIT licensed, same as the rest of the reference implementation. The format itself is specified in SPEC.md (CC BY 4.0).
 """
@@ -21,6 +21,7 @@ VERDICTS = ("ALLOWED", "BLOCKED", "NEEDS_CONSENT", "Z3_VERIFIED", "Z3_COUNTEREXA
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 TS = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$")
 MAX_SAFE_INT = 2 ** 53 - 1
+SUPPORTED_RECORD_MAJOR, SUPPORTED_RECORD_MINOR = 1, 0     # the action-record schema (SCHEMA.md) this verifier understands
 
 
 # ---- canonical JSON (SPEC.md section 3): sorted keys (UTF-16 code units), no whitespace, no floats, UTF-8 ----------------------------------
@@ -173,6 +174,7 @@ def verify_log(receipts, pub=None, checkpoint=None, details=None):
     """-> dict(valid, count, head, break_index, reason, errors, notes). break_index is the 0-based position of the first failing receipt."""
     errors, notes, prev = [], [], GENESIS
     first = None
+    unsupported, newer_minor = [], set()
 
     def fail(i, msg):
         nonlocal first
@@ -195,6 +197,11 @@ def verify_log(receipts, pub=None, checkpoint=None, details=None):
             if i >= len(details): fail(i, "no detail record supplied")
             elif r["trace_sha256"] != sha256(jcs(details[i]).encode("utf-8")):
                 fail(i, "detail record does not match trace_sha256")
+            else:       # SCHEMA.md section 7: a newer MAJOR is never certified; a newer MINOR is verified (hash covers every key) and noted
+                try: maj, mnr = [int(x) for x in str(details[i].get("schema_version", "1.0.0")).split(".")[:2]]
+                except (ValueError, AttributeError): maj, mnr = -1, 0
+                if maj != SUPPORTED_RECORD_MAJOR: unsupported.append(i)
+                elif mnr > SUPPORTED_RECORD_MINOR: newer_minor.add(f"{maj}.{mnr}")
         prev = receipt_hash(r)
     head = prev if receipts and prev else GENESIS
     if checkpoint is not None:
@@ -213,7 +220,12 @@ def verify_log(receipts, pub=None, checkpoint=None, details=None):
     else:
         notes.append("no checkpoint given: removal of the newest receipts cannot be detected")
     if pub is None: notes.append("no pinned public key: this shows internal consistency, not who signed")
-    return {"valid": not errors, "count": len(receipts), "head": head, "break_index": None if first is None else first[0],
+    if newer_minor: notes.append(f"records written under a newer minor schema ({', '.join(sorted(newer_minor))}): signatures, chain and hashes verified; fields this verifier does not know were not interpreted")
+    if unsupported:
+        errors.append(f"record schema major version not supported by this verifier (it reads {SUPPORTED_RECORD_MAJOR}.x) at receipt index(es) {unsupported[:5]}: signatures and chain "
+                      "were checked, but the record contents were NOT interpreted and the log is not certified")
+    status = "broken" if first is not None else ("unsupported-version" if unsupported else ("valid" if not errors else "broken"))
+    return {"status": status, "valid": not errors, "count": len(receipts), "head": head, "break_index": None if first is None else first[0],
             "reason": None if first is None else first[1], "errors": errors, "notes": notes}
 
 
@@ -235,12 +247,15 @@ def main(argv):
         print(f"cannot read input: {e}", file=sys.stderr); return 2
     if as_json: print(json.dumps(res, indent=2))
     elif res["valid"]: print(f"VALID: {res['count']} receipts, chain intact from genesis, head {res['head']}")
+    elif res["status"] == "unsupported-version":
+        print(f"NOT CERTIFIED: {res['count']} receipts, signatures and chain intact, but the record schema is newer than this verifier reads")
+        for m in res["errors"]: print("  -", m)
     else:
         print(f"BROKEN at receipt index {res['break_index']} (of {res['count']}): {res['reason']}")
         for m in res["errors"]: print("  -", m)
     if not as_json:
         for m in res["notes"]: print("note:", m)
-    return 0 if res["valid"] else 1
+    return 0 if res["valid"] else (3 if res["status"] == "unsupported-version" else 1)
 
 
 if __name__ == "__main__":

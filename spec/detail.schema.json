@@ -1,27 +1,147 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/tenthlook/panel-firewall/spec/detail.schema.json",
-  "title": "Panel receipt detail record, version 1",
-  "description": "The record a receipt's trace_sha256 commits to. Distributed beside the receipt, not inside it. Extra keys are allowed; the hash covers all of them.",
+  "title": "Panel action record (receipt detail), schema 1.0.0",
+  "description": "The record a receipt's trace_sha256 commits to. Distributed beside the receipt, not inside it. See SCHEMA.md for the meaning of every field and the compatibility policy. Unknown keys from a newer MINOR version are allowed and are covered by the hash.",
   "type": "object",
-  "required": ["tool", "action", "idempotency_key", "policy_version", "outcome", "timestamp"],
+  "required": [
+    "schema_version",
+    "action_canon",
+    "tool",
+    "action",
+    "idempotency_key",
+    "policy_version",
+    "outcome",
+    "timestamp"
+  ],
   "properties": {
-    "tool": { "type": "string" },
-    "action": { "type": "object", "required": ["tool", "args"], "properties": { "tool": { "type": "string" }, "args": {} } },
-    "conversation_id": { "type": "string" },
-    "idempotency_key": { "type": "string" },
-    "policy_version": { "type": "string", "description": "the author's label for the policy; policy.sha256 is the exact reference" },
-    "policy": {
-      "type": "object", "required": ["sha256", "version", "valid_from", "recorded_at"],
-      "description": "The exact policy record in force at decision time. valid_from = valid time (in force in the real world); recorded_at = transaction time (when the ledger recorded it). Both are Unix seconds.",
-      "properties": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "version": { "type": "string" }, "valid_from": { "type": "number" }, "recorded_at": { "type": "number" } }
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "MAJOR.MINOR.PATCH of this record schema. Absent in records written before 1.0.0 of the schema: read those as 1.0.0 with action_canon panel-json-1."
     },
-    "outcome": { "type": "string" },
-    "result_id": { "type": ["string", "null"] },
-    "approved_by": { "type": ["string", "null"] },
-    "timestamp": { "type": "number", "description": "Unix seconds (valid time of the decision); hashed as an RFC 8785 number" },
-    "transaction_id": { "type": "string" },
-    "before_state": { "type": "object" },
-    "after_state": { "type": "object", "description": "when present, captured_at is the valid time of the capture (Unix seconds)" }
+    "action_canon": {
+      "enum": [
+        "panel-json-1"
+      ],
+      "description": "how artifact_sha256 was computed from action.tool and action.args (SCHEMA.md section 2)"
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attested"
+      ],
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "on_behalf_of": {
+          "type": "string"
+        },
+        "authority": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "attested": {
+          "type": "boolean",
+          "description": "true only when something other than the caller vouched for this identity; Panel 1.0 always writes false"
+        }
+      }
+    },
+    "before_state_ref": {
+      "type": "object",
+      "description": "RESERVED: pointer to a before_state stored outside the record ({sha256, uri}). Not written by 1.0."
+    },
+    "after_state_ref": {
+      "type": "object",
+      "description": "RESERVED: pointer to an after_state stored outside the record ({sha256, uri}). Not written by 1.0."
+    },
+    "extensions": {
+      "type": "object",
+      "description": "RESERVED: namespaced additions (keys are reverse-DNS or `x-` prefixed). Not written by 1.0."
+    },
+    "tool": {
+      "type": "string"
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "tool",
+        "args"
+      ],
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "args": {}
+      }
+    },
+    "conversation_id": {
+      "type": "string"
+    },
+    "idempotency_key": {
+      "type": "string"
+    },
+    "policy_version": {
+      "type": "string",
+      "description": "the author's label for the policy; policy.sha256 is the exact reference"
+    },
+    "policy": {
+      "type": "object",
+      "required": [
+        "sha256",
+        "version",
+        "valid_from",
+        "recorded_at"
+      ],
+      "description": "The exact policy record in force at decision time. valid_from = valid time (in force in the real world); recorded_at = transaction time (when the ledger recorded it). Both are Unix seconds.",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "version": {
+          "type": "string"
+        },
+        "valid_from": {
+          "type": "number"
+        },
+        "recorded_at": {
+          "type": "number"
+        }
+      }
+    },
+    "outcome": {
+      "type": "string"
+    },
+    "result_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "approved_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timestamp": {
+      "type": "number",
+      "description": "Unix seconds (valid time of the decision); hashed as an RFC 8785 number"
+    },
+    "transaction_id": {
+      "type": "string"
+    },
+    "before_state": {
+      "type": "object"
+    },
+    "after_state": {
+      "type": "object",
+      "description": "when present, captured_at is the valid time of the capture (Unix seconds)"
+    }
   }
 }

@@ -92,3 +92,27 @@ def test_schema_files_are_valid_json_and_match_the_verifier_field_list():
     assert tuple(s["required"]) == pv.FIELDS and set(s["properties"]) == set(pv.FIELDS)
     assert tuple(s["properties"]["verdict"]["enum"]) == pv.VERDICTS
     json.loads((SPEC / "detail.schema.json").read_text()); json.loads((SPEC / "checkpoint.schema.json").read_text())
+
+
+def test_newer_record_schema_minor_is_verified_and_major_is_not_certified(tmp_path):
+    """SCHEMA.md section 8: a newer MINOR verifies with a note; a newer MAJOR is never reported valid (exit 3, status unsupported-version)."""
+    from panel_firewall.firewall import jcs
+    from panel_firewall.firewall.types import sha256_hex
+    fw, rs = make_log(tmp_path, 1)
+    det = json.loads((tmp_path / "details.json").read_text())
+    pub = load_public_key(pubkey_path())
+    # re-sign is impossible without the key, so rebuild a one-receipt log whose detail already says 1.7.0 / 2.0.0 by writing it through the ledger
+    for version, want_code, want_status in (("1.7.0", 0, "valid"), ("2.0.0", 3, "unsupported-version")):
+        import panel_firewall.firewall.receipts as rc
+        old = rc.SCHEMA_VERSION
+        rc.SCHEMA_VERSION = version
+        try:
+            from tests.fw_helpers import make_fw as mk
+            f2 = mk(); f2.ledger = Ledger(tmp_path / f"v{version}.db"); f2.handle(act(amount=3, key="z"))
+        finally:
+            rc.SCHEMA_VERSION = old
+        (tmp_path / "log.json").write_text(json.dumps(f2.ledger.receipts())); (tmp_path / "details.json").write_text(json.dumps(f2.ledger.receipt_details()))
+        code, out = run(tmp_path, "log.json", "--pubkey", pub, "--details", "details.json")
+        assert code == want_code and out["status"] == want_status, (version, code, out)
+        if want_status == "valid":
+            assert any("newer minor schema" in n for n in out["notes"])

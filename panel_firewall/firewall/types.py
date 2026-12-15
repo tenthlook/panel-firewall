@@ -49,6 +49,7 @@ class Action:
     conversation_id: str = "default"
     idempotency_key: str | None = None   # explicit key from the caller, if any
     meta: dict = field(default_factory=dict)   # transport hints (e.g. progressToken); never hashed, never read for consent
+    actor: dict | None = None            # who is acting and for whom (spec/SCHEMA.md section 3); asserted by the caller, recorded in the detail, never hashed into the action, never read for consent
 
     def sha(self) -> str:
         return sha256_hex(canonical({"tool": self.tool, "args": self.args}))

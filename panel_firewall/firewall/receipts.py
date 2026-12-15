@@ -24,6 +24,7 @@ from tenthlook_core import crypto
 from tenthlook_core import receipt as core
 
 from panel_firewall.firewall import jcs
+from panel_firewall.firewall.schema import ACTION_CANON, SCHEMA_VERSION, clean_actor
 from panel_firewall.firewall.types import (
     Action,
     FirewallError,
@@ -108,9 +109,14 @@ def receipt_id(receipt: dict) -> str:
 
 
 def detail_record(action: Action, idem_key: str, policy_version: str, outcome: str, result_id, ts: float, approved_by) -> dict:
-    return {"tool": action.tool, "action": {"tool": action.tool, "args": action.args}, "conversation_id": action.conversation_id,
-            "idempotency_key": idem_key, "policy_version": policy_version, "outcome": outcome, "result_id": result_id,
-            "approved_by": approved_by, "timestamp": ts}
+    d = {"schema_version": SCHEMA_VERSION, "action_canon": ACTION_CANON,
+         "tool": action.tool, "action": {"tool": action.tool, "args": action.args}, "conversation_id": action.conversation_id,
+         "idempotency_key": idem_key, "policy_version": policy_version, "outcome": outcome, "result_id": result_id,
+         "approved_by": approved_by, "timestamp": ts}
+    actor = clean_actor(getattr(action, "actor", None))
+    if actor:
+        d["actor"] = actor
+    return d
 
 
 def make_receipt(signer: Signer, action: Action, idem_key: str, policy_sha: str, policy_version: str, verdict: Verdict,

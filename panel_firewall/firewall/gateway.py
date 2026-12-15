@@ -390,7 +390,8 @@ class Gateway:
         internal = self.exposed.get(name, ("", name))[1] if not self.passthrough else name
         idem = meta.get("panel/idempotency_key") or meta.get("idempotency_key")
         action = Action(internal, args, self.session, idem if isinstance(idem, str) and idem else None,
-                        meta={k: meta[k] for k in ("progressToken",) if k in meta})   # consent is NEVER read from _meta
+                        meta={k: meta[k] for k in ("progressToken",) if k in meta},   # consent is NEVER read from _meta
+                        actor=meta.get("panel/actor") if isinstance(meta.get("panel/actor"), dict) else None)    # asserted identity: evidence, never authority
         outcome = await asyncio.get_running_loop().run_in_executor(self._pool, self.fw.handle, action)
         return explain(outcome)
 

@@ -1,0 +1,91 @@
+{
+  "action_canon": "panel-json-1",
+  "note": "Frozen. Floats and astral-plane keys are where panel-json-1 differs from RFC 8785; see SCHEMA.md section 2.",
+  "cases": [
+    {
+      "name": "plain",
+      "tool": "stripe.refund",
+      "args": {
+        "order_id": "123",
+        "amount": 40
+      },
+      "canonical": "{\"args\":{\"amount\":40,\"order_id\":\"123\"},\"tool\":\"stripe.refund\"}",
+      "artifact_sha256": "8d4cde004bac15f6273f44f41b2d7dbc49969add91c3168874f790947b20abee"
+    },
+    {
+      "name": "key order",
+      "tool": "t",
+      "args": {
+        "b": 1,
+        "a": 2
+      },
+      "canonical": "{\"args\":{\"a\":2,\"b\":1},\"tool\":\"t\"}",
+      "artifact_sha256": "c7a3927034c7eb566fdbc0a9f2178061837e761bfae48da670a60c26f467fc12"
+    },
+    {
+      "name": "nested",
+      "tool": "t",
+      "args": {
+        "x": {
+          "z": [
+            1,
+            {
+              "b": 2,
+              "a": 1
+            }
+          ],
+          "y": null
+        },
+        "ok": true
+      },
+      "canonical": "{\"args\":{\"ok\":true,\"x\":{\"y\":null,\"z\":[1,{\"a\":1,\"b\":2}]}},\"tool\":\"t\"}",
+      "artifact_sha256": "a5f6f37401ed7c319827986106b1b0617321a2a68a14d0c5952b759199375cc2"
+    },
+    {
+      "name": "non-ascii kept as UTF-8",
+      "tool": "t",
+      "args": {
+        "note": "café ☕ 日本"
+      },
+      "canonical": "{\"args\":{\"note\":\"café ☕ 日本\"},\"tool\":\"t\"}",
+      "artifact_sha256": "558308c87593fb3614a30a20b78bff9c950baca50c3b8a144399b7b03a9efdf2"
+    },
+    {
+      "name": "float with fraction",
+      "tool": "t",
+      "args": {
+        "amount": 40.5
+      },
+      "canonical": "{\"args\":{\"amount\":40.5},\"tool\":\"t\"}",
+      "artifact_sha256": "63d75b1eb8f5e6781ba7a41cc924895b90a0cb2435b22bca0432348fb041dfff"
+    },
+    {
+      "name": "integer-valued float (python repr 40.0, JCS 40)",
+      "tool": "t",
+      "args": {
+        "amount": 40.0
+      },
+      "canonical": "{\"args\":{\"amount\":40.0},\"tool\":\"t\"}",
+      "artifact_sha256": "f6e161b076cec1b31860aa620028a18543d4640e48877654bd2c220a05f8d0f4"
+    },
+    {
+      "name": "large float (python 1e+16, JCS 10000000000000000)",
+      "tool": "t",
+      "args": {
+        "amount": 1e+16
+      },
+      "canonical": "{\"args\":{\"amount\":1e+16},\"tool\":\"t\"}",
+      "artifact_sha256": "6f80daa0177e51b98acbe324ed6397ed34f08a505be29a26c07a2afa3ab8d61a"
+    },
+    {
+      "name": "astral vs BMP key order (python: code point; JCS: UTF-16)",
+      "tool": "t",
+      "args": {
+        "": 1,
+        "😀": 2
+      },
+      "canonical": "{\"args\":{\"\":1,\"😀\":2},\"tool\":\"t\"}",
+      "artifact_sha256": "9c4ce7d251449a24d543ca3b679feeb5efd7b71ab1d5a3ed7acefa4297d796bc"
+    }
+  ]
+}
