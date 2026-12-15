@@ -1,16 +1,28 @@
-# Panel: checks what an agent says and what it does
+# Panel: runtime authorization for AI agents
 
-An agent can go wrong in two ways: it **does** something it should not (a refund over the limit, a `DELETE` without a `WHERE`, the same charge twice), or it **says** something that is not true ("I've refunded you" when nothing was refunded).
-Panel is two layers that check both. The policy decision is deterministic and reproducible: the same action, against the same policy version, with the same transaction state, always produces the same decision. There is a separate, optional, off-by-default anomaly layer (`panel_firewall/firewall/anomaly.py`, enabled by the top-level `anomaly:` policy key) that is statistical (percentiles and z-scores over past traffic). It can only move a decision toward more restriction (allow to needs_consent); it can never grant anything the deterministic engine would have blocked or held.
+**Your AI agents can move money and change production data. Panel decides before they act, proves every decision, and undoes what gets through.**
 
-| Layer | Checks | Sits between | Start here |
-|---|---|---|---|
-| **Action firewall** (`panel_firewall.firewall`) | what an agent *does*: tool calls to Stripe (test mode), Shopify dev stores, SQLite, or any MCP server | agent and tools (an MCP proxy) | [FIREWALL.md](FIREWALL.md) |
-| **Support guard** (`panel_firewall.guard`) | what a support bot *says and does* to a customer: promises vs. a written policy, actions only with consent | bot and customer (an OpenAI-compatible proxy) | [GUARD_README.md](GUARD_README.md) |
+Prevent, prove, recover:
 
-Both are **early, single-author, sandbox-only** software. Read "Limits" before relying on any number below.
+* **Prevent.** A deterministic policy decides every action before it runs. No LLM is anywhere in the enforcement path: the same action, policy version and state always produce the same decision. Cumulative, cross-step invariants ("no more than $200 of refunds this hour, however the calls are split or parallelized") are checked against a reservation taken in the same write as the check, so firing calls in parallel does not get around them.
+* **Prove.** Every decision is an Ed25519-signed, hash-chained receipt that an auditor can verify with a dependency-free script, without Panel and without us. A bi-temporal store answers "what did the policy say at 14:02 last Tuesday, as we knew it then".
+* **Recover.** Before/after state is captured at the execution boundary, and a rollback plan is built from the signed record. Operations with no true inverse (a sent email) are listed as manual remediation, never faked.
 
-## How the firewall works
+Self-hosted and open source (MIT): runs entirely in your infrastructure, nothing leaves it.
+
+```bash
+pipx run panel-firewall demo --split       # five minutes, no account: parallel refunds vs a cumulative cap, then the rollback plan
+```
+
+Verify a receipt log yourself: [spec/verify/](spec/verify/README.md). The formats are frozen and versioned: [spec/SPEC.md](spec/SPEC.md), [spec/SCHEMA.md](spec/SCHEMA.md). The boundary with the paid control plane: [spec/interfaces/](spec/interfaces/README.md). Reproducible benchmark with utility numbers: [eval/agentdojo/](eval/agentdojo/README.md).
+
+Panel is **early, single-author software**. Read "Limits" before relying on any number in this repository.
+
+## Integrations
+
+Panel decides on a tool call wherever it is routed through it. The first integration is an MCP proxy (below); there are also native connectors (Stripe test mode, Shopify dev stores, SQLite) and a support-bot guard (`panel_firewall.guard`, [GUARD_README.md](GUARD_README.md)). MCP is one way in, not the product.
+
+## How a call is decided (MCP proxy integration)
 ```
 agent ──tool call──▶ Panel ──▶ policy check (code over a YAML policy and an append-only ledger) ──▶ allow / needs_consent / block
                        │            ├─ block: reasons go back to the agent; nothing runs

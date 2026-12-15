@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "panel-firewall"
 version = "0.4.0"
-description = "Panel checks what an AI agent says and what it does: an action firewall (MCP proxy, deterministic policy decisions, optional hold-only anomaly layer, consent, idempotency, signed receipts) and a support-bot guard."
+description = "Runtime authorization for AI agents: prevent, prove, recover. Deterministic policy (no LLM in the enforcement path), cumulative cross-step invariants, signed receipts an auditor can verify without us, and rollback plans. Self-hosted and open source."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"          # SPDX; matches LICENSE
 license-files = ["LICENSE"]
-keywords = ["ai-agents", "mcp", "mcp-server", "guardrails", "firewall", "policy", "receipts", "llm-safety", "claude-desktop", "ai-safety", "tool-use"]
+keywords = ["ai-agents", "agent-authorization", "runtime-authorization", "policy", "audit", "receipts", "rollback", "guardrails", "llm-safety", "ai-safety", "tool-use", "compliance"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
