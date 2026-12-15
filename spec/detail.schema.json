@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/tenthlook/panel-firewall/spec/detail.schema.json",
-  "title": "Panel action record (receipt detail), schema 1.0.0",
+  "title": "Panel action record (receipt detail), schema 1.1.0",
   "description": "The record a receipt's trace_sha256 commits to. Distributed beside the receipt, not inside it. See SCHEMA.md for the meaning of every field and the compatibility policy. Unknown keys from a newer MINOR version are allowed and are covered by the hash.",
   "type": "object",
   "required": [
@@ -142,6 +142,23 @@
     "after_state": {
       "type": "object",
       "description": "when present, captured_at is the valid time of the capture (Unix seconds)"
+    },
+    "enforcement": {
+      "type": "object",
+      "required": [
+        "status",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "const": "unenforced"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "description": "Present ONLY when Panel could not decide and a tool whose rule says fail_posture: open ran anyway. Absent means the call was decided under the policy. Added in 1.1.0."
     }
   }
 }

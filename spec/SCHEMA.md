@@ -1,6 +1,6 @@
-# Panel Action Record Schema, version 1.0.0
+# Panel Action Record Schema, version 1.1.0
 
-Status: **frozen** for major version 1. Licence: CC BY 4.0. Companion to [SPEC.md](SPEC.md) (the receipt, chain and checkpoint bytes).
+Status: **frozen** for major version 1 (1.1.0 added one optional field, `enforcement`; see Version history). Licence: CC BY 4.0. Companion to [SPEC.md](SPEC.md) (the receipt, chain and checkpoint bytes).
 
 The **action record** is the JSON object stored beside every receipt (SPEC.md calls it the *detail record*). The receipt's `trace_sha256` commits to it.
 The same record is four things at once: the contract between the open core and anything that consumes it, the evidence an auditor archives, the input
@@ -12,7 +12,7 @@ The frozen field inventory and its history: [`schema.history.json`](schema.histo
 
 ## 1. Version field
 
-Every record carries `schema_version`, a `MAJOR.MINOR.PATCH` string (this document: `"1.0.0"`). It is inside the hashed record, so it cannot be changed
+Every record carries `schema_version`, a `MAJOR.MINOR.PATCH` string (this document: `"1.1.0"`). It is inside the hashed record, so it cannot be changed
 without breaking `trace_sha256`. A record with no `schema_version` was written before this document existed and MUST be read as `1.0.0` with
 `action_canon = "panel-json-1"` (the two are the same thing).
 
@@ -21,7 +21,7 @@ Three version numbers exist and move independently:
 | What | Where | Today | Governs |
 |---|---|---|---|
 | Receipt format | `version` in the receipt | `1` | the 13 signed fields, signature, chain, checkpoint (SPEC.md) |
-| Action-record schema | `schema_version` in the record | `1.0.0` | this document |
+| Action-record schema | `schema_version` in the record | `1.1.0` | this document |
 | Spec document | header of SPEC.md | `1.0.0` | wording |
 
 ## 2. Action canonicalization
@@ -94,7 +94,9 @@ receipt including its signature; the first receipt points at 64 zeros; a checkpo
 Written by 1.0.0, in order of appearance in `detail.schema.json`:
 
 `schema_version`, `action_canon` (required) - `tool`, `action{tool,args}`, `conversation_id`, `idempotency_key`, `policy_version`, `policy{...}`, `outcome`, `result_id`,
-`approved_by`, `timestamp` (Unix seconds, valid time of the decision), `transaction_id`, `before_state`, `after_state`, `actor`.
+`approved_by`, `timestamp` (Unix seconds, valid time of the decision), `transaction_id`, `before_state`, `after_state`, `actor`, `enforcement`.
+
+`enforcement` (1.1.0) is `{status: "unenforced", reason}` and is written **only** when Panel could not decide (an internal error) and the tool's rule says `fail_posture: open`, which is accepted only for read-only tools: the call ran, no decision was made, and this field is how an auditor finds every such call. Its absence means the call was decided under the policy.
 
 Reserved, not written yet: `before_state_ref`, `after_state_ref`, `extensions`.
 
@@ -124,6 +126,10 @@ keep working on 1.x records: it ignores keys it does not know, and the hash stil
 
 **Obligation on this project.** The verifier for major N keeps verifying every record written under major N, and every older major for as long as the project has existed (no
 end-of-life for evidence). A major bump ships with the previous verifier's test vectors still passing.
+
+## Version history
+* **1.1.0** - added optional `enforcement` (unenforced fail-open reads). No existing field changed; every 1.0.0 record is a valid 1.1.0 record.
+* **1.0.0** - first frozen release.
 
 ## 9. Enforcement in the repository
 

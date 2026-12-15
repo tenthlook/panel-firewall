@@ -336,6 +336,32 @@ def cmd_verify_log(a):
     return 0 if res.ok else 1
 
 
+def cmd_bundle_sign(a):
+    """Sign a policy file into a bundle an enforcement point will accept: `usepanel bundle-sign --policy p.yaml --key k --bundle-version 3 --percent 10 --out b.json`."""
+    import datetime as dt
+
+    from panel_firewall.firewall.bundle import check_bundle, sign_bundle
+    from panel_firewall.firewall.receipts import Signer
+    sg = Signer.load(a.key)
+    env = sign_bundle(Path(a.policy).read_text(), sg.seed, a.bundle_version, dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), a.percent, a.soak_seconds)
+    check_bundle(json.dumps(env), sg.pubkey)         # never emit a bundle the strict check would refuse
+    Path(a.out).write_text(json.dumps(env, indent=1))
+    print(f"wrote {a.out}: version {a.bundle_version}, rollout {a.percent}%, policy sha256 {env['policy_sha256'][:16]}..")
+    return 0
+
+
+def cmd_bundle_verify(a):
+    from panel_firewall.firewall.bundle import BundleRejected, check_bundle
+    from panel_firewall.firewall.receipts import load_public_key
+    try:
+        pol, env = check_bundle(Path(a.bundle).read_bytes(), load_public_key(a.pubkey))
+    except BundleRejected as e:
+        print(f"REJECTED: {e}")
+        return 1
+    print(f"OK: bundle version {env['bundle_version']}, rollout {env['rollout']['percent']}%, {len(pol.actions)} actions, policy sha256 {env['policy_sha256'][:16]}..")
+    return 0
+
+
 def _when(v):
     """epoch seconds or an ISO-8601 time (Z or offset; naive = UTC) -> epoch seconds."""
     from datetime import UTC, datetime
@@ -553,6 +579,12 @@ def main(argv=None) -> int:
     p.add_argument("file"); p.add_argument("--pubkey", required=True, help="public key (.pub) or private key file")
     p.add_argument("--artifact-file", help="verify a discovered policy or generated scenario file against its signed hash")
     p.add_argument("--policy", help="policy file to compare against the receipt's policy hash"); p.set_defaults(fn=cmd_verify)
+    p = sub.add_parser("bundle-sign", help="sign a policy file into a policy bundle (signed, strictly validated, with a rollout percentage)")
+    p.add_argument("--policy", required=True); p.add_argument("--key", required=True); p.add_argument("--out", required=True)
+    p.add_argument("--bundle-version", type=int, required=True); p.add_argument("--percent", type=int, default=100); p.add_argument("--soak-seconds", type=int, default=0)
+    p.set_defaults(fn=cmd_bundle_sign)
+    p = sub.add_parser("bundle-verify", help="check a policy bundle the way an enforcement point would (exit 1 and the reason if it would be rejected)")
+    p.add_argument("bundle"); p.add_argument("--pubkey", required=True); p.set_defaults(fn=cmd_bundle_verify)
     p = sub.add_parser("verify-chain", help="check the ledger's receipt chain (deleted/edited/reordered receipts)")
     common(p); p.add_argument("--pubkey"); p.add_argument("--expect-head"); p.add_argument("--expect-count", type=int)
     p.set_defaults(fn=cmd_verify_chain)

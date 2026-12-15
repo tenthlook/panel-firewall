@@ -19,12 +19,17 @@ Rule keys (all optional except where noted), per action name under `actions:`:
   Either list also accepts {expr: "<condition>", tolerance: <number, optional>}: field-to-field comparison, + - * / across fields, and
   sum/count/min/max over the steps of the open transaction (the action being checked counts as the last step). See expr.py for the grammar.
   transactions.invariants: [{name, expr, tolerance?}] must be TRUE when end_transaction() runs, e.g. sum(credits) - sum(debits) == 0.
+  fail_posture: closed|open   what happens when Panel itself cannot decide (internal error, validation crash, ledger trouble). `closed` (the default,
+                           and the only value a write may have): the call is blocked. `open` is accepted ONLY for risk: read tools with no caps: the call runs,
+                           and a signed receipt marked `unenforced` records that no decision was made. Anything that can change data stays closed.
   rate_limit: {max: n, per_seconds: s, cross_session: true}   n executions already in the window -> block
   max_total_amount: {amount: n, per_seconds: s, cross_session: true}   executed total + this amount > n -> block
                            Both count across EVERY session in the ledger by default; `cross_session: false` counts only the current conversation.
   entity_velocity: {field, max_actions: n, per_seconds: s}   the same value of args[field] (e.g. customer_id) already in n EXECUTED calls
                            of this tool in the window, in any session -> block. A missing field blocks.
 Top-level:
+  default_allow: false     explicit, optional, and `false` is the only accepted value: an action the policy does not list is blocked. (Spelled out so a
+                           reader of the file never has to infer the default; a bundle that says `true` is rejected.)
   max_total_outflow: {amount: n, per_seconds: s, tools: [..]}   money out summed across the listed tools (each tool's own amount_field)
                            in the window, any session; executed total + this amount > n -> block (catches refund+credit+withdraw splits)
   anomaly: {min_calls, hold_severity, enabled}   learned baselines + anomaly flags (see anomaly.py); a hold only when hold_severity is set
@@ -65,9 +70,13 @@ SQL_KINDS = {"select", "insert", "update", "delete"}
 OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "in", "contains", "matches")
 RULE_KEYS = {"require_consent","taint", "effects", "allowed", "risk", "required_fields", "amount_field", "max_amount", "consent_over_amount", "max_rows",
              "consent_over_rows", "protected", "consent_if", "block_if", "rate_limit", "max_total_amount", "sql",
-             "path_args", "allowed_roots", "sql_arg", "note", "duplicate_guard", "consent_sql_kinds", "entity_velocity"}
+             "path_args", "allowed_roots", "sql_arg", "note", "duplicate_guard", "consent_sql_kinds", "entity_velocity", "fail_posture"}
 TOP_KEYS = {"rollback","transactions","capture_state", "version", "name", "mode", "reviewed", "receipts", "actions", "sql", "consent_wait_seconds", "database",
-            "session", "ledger", "connectors", "enforce_mode", "circuit_breaker", "max_total_outflow", "telemetry", "anomaly"}
+            "session", "ledger", "connectors", "enforce_mode", "circuit_breaker", "max_total_outflow", "telemetry", "anomaly", "default_allow"}
+POSTURES = ("closed", "open")
+# a rule that does ANY of these can move money or change data: it is never allowed to fail open
+CONSEQUENTIAL_KEYS = {"max_amount", "consent_over_amount", "max_total_amount", "max_rows", "consent_over_rows", "sql_arg", "consent_sql_kinds",
+                      "duplicate_guard", "entity_velocity", "rate_limit", "require_consent", "path_args", "allowed_roots"}
 
 
 @dataclass
@@ -87,6 +96,10 @@ class Policy:
     def rule_for(self, tool: str) -> dict | None:
         return self.actions.get(tool)
 
+    def fail_posture(self, tool: str) -> str:
+        """`closed` unless the rule says `open`. Unlisted tools are closed."""
+        return (self.actions.get(tool) or {}).get("fail_posture", "closed")
+
 
 def load_policy(path: str | Path) -> Policy:
     p = Path(path)
@@ -102,8 +115,20 @@ def load_policy(path: str | Path) -> Policy:
 
 
 def parse_policy(raw: dict, sha: str = "") -> Policy:
+    """Strict. Anything wrong raises FirewallError (never a bare TypeError/KeyError: a blank or mistyped field in a bundle is a rejected bundle, not a crash)."""
+    try:
+        return _parse_policy(raw, sha)
+    except FirewallError:
+        raise
+    except (TypeError, KeyError, AttributeError, ValueError, OverflowError, RecursionError) as e:
+        raise FirewallError(f"policy is malformed ({type(e).__name__}: {e})") from e
+
+
+def _parse_policy(raw: dict, sha: str = "") -> Policy:
     if not isinstance(raw, dict):
         raise FirewallError("policy must be a mapping")
+    if "default_allow" in raw and raw["default_allow"] is not False:
+        raise FirewallError("policy: default_allow must be false (unlisted actions are always blocked; default-allow is not supported)")
     unknown = set(raw) - TOP_KEYS
     if unknown:
         raise FirewallError(f"policy: unknown top-level keys {sorted(unknown)}")
@@ -144,6 +169,14 @@ def parse_policy(raw: dict, sha: str = "") -> Policy:
         bad = set(rule) - RULE_KEYS
         if bad:  # a typo like max_ammount must not silently disable a cap
             raise FirewallError(f"policy: actions.{name}: unknown keys {sorted(bad)}")
+        if "fail_posture" in rule:
+            if rule["fail_posture"] not in POSTURES:
+                raise FirewallError(f"policy: actions.{name}.fail_posture must be one of {POSTURES}")
+            if rule["fail_posture"] == "open":
+                if rule.get("risk") != "read":
+                    raise FirewallError(f"policy: actions.{name}.fail_posture: open needs `risk: read` stated on the rule (a tool whose risk is not declared read-only fails closed)")
+                if set(rule) & CONSEQUENTIAL_KEYS or rule.get("effects"):
+                    raise FirewallError(f"policy: actions.{name}.fail_posture: open is not allowed with {sorted((set(rule) & CONSEQUENTIAL_KEYS) | ({'effects'} if rule.get('effects') else set()))}: those rules guard consequences")
         if "taint" in rule and rule["taint"] != "untrusted":
             raise FirewallError(f"policy: actions.{name}.taint must be 'untrusted'")
         if "effects" in rule and not (isinstance(rule["effects"], list) and set(rule["effects"]) <= {"privilege_escalation", "pii_read", "egress"}):

@@ -3,7 +3,7 @@
 MAJOR.MINOR.PATCH. A field added -> MINOR. A field removed, renamed, retyped or hashed differently -> MAJOR. Wording only -> PATCH.
 `tests/test_schema_freeze.py` fails if the fields this build can emit differ from spec/schema.history.json without a matching version bump.
 """
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 ACTION_CANON = "panel-json-1"        # how artifact_sha256 is computed from the tool call (SCHEMA.md section 2)
 ACTOR_KEYS = ("agent_id", "on_behalf_of", "authority", "session_id", "attested")
 

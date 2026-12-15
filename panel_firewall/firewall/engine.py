@@ -67,6 +67,7 @@ class Firewall:
         self.capture_state = capture_state if capture_state is not None else policy.raw.get("capture_state", self.mode == "shadow")
         from panel_firewall.firewall.transactions import TransactionManager
         self.transactions = TransactionManager(self)
+        self.on_internal_error = None      # callable() set by a BundleStore: counts evaluation crashes so a bad bundle is taken out by itself
         self._resv: ContextVar = ContextVar("panel_reservation", default=None)   # per call: {"key", "owner"} of the reservation this call holds
 
     def rollback_plan(self, transaction_id):
@@ -227,14 +228,49 @@ class Firewall:
             self._pol_ref = ref
         return {k: ref[k] for k in ("sha256", "version", "valid_from", "recorded_at")}
 
-    def _receipt(self, action: Action, key: str, verdict: Verdict, outcome: str, result_id, approved_by=None, extra=(), before_state=None, after_state=None) -> dict | None:
+    def _receipt(self, action: Action, key: str, verdict: Verdict, outcome: str, result_id, approved_by=None, extra=(), before_state=None, after_state=None,
+                 unenforced: str | None = None) -> dict | None:
         try:
             ts = self.clock()
             pref = self._policy_ref()
             return self.ledger.append_receipt(key, action.conversation_id, action.tool, lambda prev: make_receipt(
-                self.signer, action, key, self.policy.sha256, self.policy.version, verdict, outcome, result_id, ts, approved_by, prev, extra, before_state, after_state, self.transactions.current.get(), pref))
+                self.signer, action, key, self.policy.sha256, self.policy.version, verdict, outcome, result_id, ts, approved_by, prev, extra, before_state, after_state, self.transactions.current.get(), pref, unenforced))
         except Exception as e:  # the action already happened or was refused; a missing receipt must be visible
             log.error("could not write receipt for %s: %s", key, type(e).__name__)
+            return None
+
+    def _internal_error(self) -> None:
+        if self.on_internal_error:
+            try:
+                self.on_internal_error()
+            except Exception:
+                log.exception("on_internal_error failed")
+
+    def _fail_open(self, action: Action, why: str) -> Outcome | None:
+        """Panel could not decide (an internal error). For a tool whose rule says `fail_posture: open` AND that is a read, the call runs anyway and a signed
+        receipt says in so many words that nothing was enforced. Everything else returns None and the caller blocks (fail closed). The receipt is written
+        BEFORE the read runs: if the evidence cannot be recorded, the call is not made. Never reached for writes: policy parsing refuses `open` on them and this
+        re-checks the connector's own declared risk."""
+        try:
+            if self.mode == "shadow" or self.policy.fail_posture(action.tool) != "open":
+                return None
+            conn = self.connector_for(action.tool)
+            declared = next((a.risk for a in conn.describe_actions() if a.name == action.tool), "write") if conn is not None else "write"
+            if conn is None or declared != "read" or self._risk(action.tool, conn) != "read":     # BOTH the connector and the rule must say read
+                return None
+            key, sha = action.key(), action.sha()
+            note = f"UNENFORCED: Panel could not decide ({why}); this read-only call was allowed to run by its fail_posture: open"
+            v = Verdict(ALLOW, [note])
+            rec = self._receipt(action, key, v, "unenforced", None, extra=("enforcement=unenforced",), unenforced=why)
+            if rec is None:
+                return None
+            try:
+                res = conn.execute(action, self.mode)
+            except Exception as e:
+                res = Result(False, error=f"{type(e).__name__}: {e}"[:500])
+            log.error("[fail-open] %s: %s", action.tool, why)
+            return Outcome("executed" if res.ok else "failed", v, res, receipt=rec, idempotency_key=key)
+        except Exception:
             return None
 
     def _blocked(self, action: Action, key: str, reasons: list[str], event="blocked", trip: bool = True) -> Outcome:
@@ -274,8 +310,12 @@ class Firewall:
                         log.exception("could not release reservation")
                 self._resv.reset(rtoken)
                 self.transactions.current.reset(token)
-        except Exception as e:  # fail closed
+        except Exception as e:  # fail closed (or, for a read-only tool that says `fail_posture: open`, run it and say so in a signed receipt)
             log.exception("engine exception")
+            self._internal_error()
+            fo = self._fail_open(action, f"internal error: {type(e).__name__}") if isinstance(action.tool, str) and isinstance(action.args, dict) else None
+            if fo is not None:
+                return fo
             try:
                 key = action.key()
             except Exception:
@@ -348,6 +388,10 @@ class Firewall:
                                    self._reservation_fields(action), action.args) and holder is not None:
                         holder.update(key=key, owner=owner)
         except Exception as e:
+            self._internal_error()
+            fo = self._fail_open(action, f"validation failed: {type(e).__name__}")
+            if fo is not None:
+                return fo
             return self._blocked(action, key, [f"validation failed ({type(e).__name__}: {e}); blocked for safety"])
         anoms, asev = anomaly.check(self.policy, led, action, key, now)
         hold_at = (anomaly.settings(self.policy) or {}).get("hold_severity")

@@ -25,8 +25,23 @@ def full_record():
     return fw.ledger.receipts()[-1], fw.ledger.receipt_details()[-1]
 
 
+def unenforced_record():
+    from tests.fw_helpers import FakeConnector, policy
+    from panel_firewall.firewall.engine import Firewall
+    from panel_firewall.firewall.ledger import Ledger
+    from tests.fw_helpers import signer
+
+    class Boom(FakeConnector):
+        def validate(self, *a, **k):
+            raise RuntimeError("policy engine crashed")
+    fw = Firewall(policy({"fake.read": {"risk": "read", "fail_posture": "open"}}), Ledger(":memory:"), signer(), [Boom()])
+    assert fw.handle(Action("fake.read", {}, "c", "u1")).status == "executed"
+    return fw.ledger.receipt_details()[-1]
+
+
 def test_emitted_fields_are_exactly_the_frozen_inventory():
     receipt, detail = full_record()
+    detail = {**detail, **unenforced_record()}      # the union over the scenarios that write optional fields
     assert set(detail) == set(CURRENT["record"]), (
         f"the fields the writer emits changed: +{sorted(set(detail) - set(CURRENT['record']))} -{sorted(set(CURRENT['record']) - set(detail))}. "
         "Add a new entry to spec/schema.history.json, bump SCHEMA_VERSION and SCHEMA.md (MINOR for an addition, MAJOR for a rename or removal)")
@@ -67,12 +82,14 @@ def test_history_obeys_the_compatibility_policy():
 
 
 def test_the_check_catches_a_rename_and_an_unversioned_addition():
-    rename = {**CURRENT, "version": "1.1.0", "record": [("result" if f == "outcome" else f) for f in CURRENT["record"]]}
+    major, minor, patch = ver(CURRENT["version"])
+    nxt_minor, nxt_patch, nxt_major = f"{major}.{minor + 1}.0", f"{major}.{minor}.{patch + 1}", f"{major + 1}.0.0"
+    rename = {**CURRENT, "version": nxt_minor, "record": [("result" if f == "outcome" else f) for f in CURRENT["record"]]}
     assert any("outcome" in v for v in violations(CURRENT, rename))
-    sneaky = {**CURRENT, "version": "1.0.1", "record": CURRENT["record"] + ["risk_score"]}
+    sneaky = {**CURRENT, "version": nxt_patch, "record": CURRENT["record"] + ["risk_score"]}
     assert violations(CURRENT, sneaky)
-    assert not violations(CURRENT, {**CURRENT, "version": "1.1.0", "record": CURRENT["record"] + ["risk_score"]})      # a minor addition is fine
-    assert not violations(CURRENT, {**CURRENT, "version": "2.0.0", "record": ["x"]})                                  # a major may change anything
+    assert not violations(CURRENT, {**CURRENT, "version": nxt_minor, "record": CURRENT["record"] + ["risk_score"]})      # a minor addition is fine
+    assert not violations(CURRENT, {**CURRENT, "version": nxt_major, "record": ["x"]})                                  # a major may change anything
 
 
 def test_action_canon_vectors_reproduce():
