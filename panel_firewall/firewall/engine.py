@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 
-from panel_firewall.firewall import anomaly, telemetry
+from panel_firewall.firewall import anomaly, taint, telemetry
 from panel_firewall.firewall.connector import Connector
 from panel_firewall.firewall.ledger import Ledger, approval_id
 from panel_firewall.firewall.policy import (
@@ -179,6 +179,25 @@ class Firewall:
         return []
 
     # -------------------------------------------------------------- circuit breaker
+    def _taint_labels(self, action: Action, out: Outcome) -> list[str] | None:
+        cfg = taint.settings(self.policy)
+        if cfg is None or out.status != "executed" or out.result is None:
+            return None
+        try:
+            return taint.fields_read(cfg, action, out.result.output) or None
+        except Exception:
+            log.exception("taint: could not read the result's fields")
+            return None
+
+    def _taint_reasons(self, action: Action) -> list[str]:
+        """Block reasons when `action` is an external send and an earlier step of this conversation read a sensitive field. Same shape as `_outflow_reasons`."""
+        cfg = taint.settings(self.policy)
+        if cfg is None or not taint.is_send(cfg, action.tool, action.args):
+            return []
+        seen = self.ledger.taint_for(action.conversation_id)
+        return [f"{field} was read at step {info['first_step']}; {action.tool} would send data out of this conversation after that read"
+                for field, info in sorted(seen.items(), key=lambda kv: kv[1]["first_step"])]
+
     def _breaker(self) -> dict | None:
         """The policy's circuit-breaker settings (defaults filled in), or None when it is off. It never acts in shadow mode."""
         cb = self.policy.raw.get("circuit_breaker")
@@ -313,7 +332,7 @@ class Firewall:
             try:
                 out = self._handle(action)
                 if txid:
-                    self.transactions.record(txid, action, out, (holder["key"], holder["owner"]) if holder else None)
+                    self.transactions.record(txid, action, out, (holder["key"], holder["owner"]) if holder else None, self._taint_labels(action, out))
                 return out
             finally:
                 if holder:      # every path that did not execute (blocked, held, failed, crashed) gives the reservation back; no-op if already released
@@ -390,8 +409,11 @@ class Firewall:
             # earlier admitted call's delta. A call that would breach fails HERE, not later at record time.
             reserving = (self.mode in ENFORCE and self._risk(action.tool, conn) != "read" and not skip_cache
                          and self._needs_reservation(action.tool, self.policy.rule_for(action.tool)))
+            tcfg = taint.settings(self.policy)
+            reserving = reserving or (tcfg is not None and self.mode in ENFORCE and not skip_cache and self._risk(action.tool, conn) != "read"
+                                      and taint.is_send(tcfg, action.tool, action.args))
             with (led.exclusive() if reserving else nullcontext()):
-                out_reasons = self._outflow_reasons(action, now)    # before the per-tool rules; folded into the verdict so shadow mode records it too
+                out_reasons = self._outflow_reasons(action, now) + self._taint_reasons(action)    # before the per-tool rules; folded into the verdict so shadow mode records it too
                 v = conn.validate(action, self.policy, self._state(action.tool, now, action), now)
                 if out_reasons:
                     v = Verdict(BLOCK, out_reasons + (v.reasons if v.decision == BLOCK else []))

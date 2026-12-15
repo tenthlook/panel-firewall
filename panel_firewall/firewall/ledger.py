@@ -96,7 +96,8 @@ class Ledger:
                 self._db.execute("ROLLBACK")
                 raise
 
-    def append_step(self, idem_key: str, conversation_id: str, tool: str, event: str, data: dict, txid: str, fields: set, executed: bool, release: tuple | None = None) -> int:
+    def append_step(self, idem_key: str, conversation_id: str, tool: str, event: str, data: dict, txid: str, fields: set, executed: bool, release: tuple | None = None,
+                    taint: list | None = None) -> int:
         """Append a transaction step AND fold it into the transaction's running aggregates in one SQLite write transaction, so the accumulator
         can never disagree with the events (no staleness, nothing to invalidate). Only executed steps are folded in."""
         from decimal import Decimal
@@ -122,11 +123,21 @@ class Ledger:
                         n, tot, lo, hi, _ = row
                         self._db.execute("UPDATE tx_accumulators SET n=?, sum=?, min=?, max=? WHERE txid=? AND field=?",
                                          (n + 1, str(Decimal(tot) + d), str(d if lo is None else min(Decimal(lo), d)), str(d if hi is None else max(Decimal(hi), d)), txid, f))
+                if taint and executed:      # sensitive fields this step exposed: folded into the same accumulator table, in this same write
+                    step = self._db.execute("SELECT COUNT(DISTINCT idem_key) FROM events WHERE conversation_id=? AND event='requested'", (conversation_id,)).fetchone()[0]
+                    for label in taint:
+                        self._db.execute("INSERT INTO tx_accumulators(txid, field, n, sum, min, max) VALUES (?,?,1,'0',?,?) "
+                                         "ON CONFLICT(txid, field) DO UPDATE SET n = n + 1, max = excluded.max", ("taint:" + conversation_id, label, str(step), str(step)))
                 self._db.execute("COMMIT")
                 return cur.lastrowid
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
+
+    def taint_for(self, conversation_id: str) -> dict:
+        """{field label: {"n": reads, "first_step": ordinal of the first read, "last_step": ...}} for one trajectory."""
+        return {f: {"n": n, "first_step": int(lo), "last_step": int(hi)} for f, n, lo, hi in
+                self._db.execute("SELECT field, n, min, max FROM tx_accumulators WHERE txid=?", ("taint:" + conversation_id,))}
 
     # ------------------------------------------------------------------ reservations (atomic check + reserve)
     @contextmanager
