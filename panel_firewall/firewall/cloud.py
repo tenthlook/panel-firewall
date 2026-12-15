@@ -270,14 +270,14 @@ _CONSENT_OUTCOME = {"pending": "held", "approved": "approved", "denied": "denied
 
 
 def consent_event(ledger_id: str, ev: dict, policy: Policy | None) -> dict:
+    """ev is a `kind: hold` record of the receipt stream (interface 2)."""
     """The cloud record for a consent step: the action was HELD, then APPROVED or DENIED. Same minimisation as a receipt event: only the
     tool, a verdict, a plain sentence, the action hash and (for a hold) the rule that fired. Never the arguments, who approved, or a reason."""
     from panel_firewall.firewall.summary import rule_of, summarize
-    d = ev["data"]
-    outcome = _CONSENT_OUTCOME[ev["event"]]
-    reasons = [r for r in (d.get("reasons") or []) if isinstance(r, str)]
+    outcome = ev["event"]
+    reasons = [r for r in (ev.get("reasons") or []) if isinstance(r, str)]
     out = {"id": f"{ledger_id}-{ev['seq']}", "ts": float(ev["ts"]), "tool": ev["tool"], "verdict": "needs_consent", "outcome": outcome, "mode": "enforce",
-           "summary": summarize(ev["tool"], {"held": "pending"}.get(outcome, outcome), {"reasons": reasons}), "action_sha256": d["action_sha"]}
+           "summary": summarize(ev["tool"], {"held": "pending"}.get(outcome, outcome), {"reasons": reasons}), "action_sha256": ev["action_sha"]}
     if policy is not None:
         out["policy_sha256"] = policy.sha256
     if outcome == "held" and reasons:
@@ -311,7 +311,10 @@ class CloudSync:
     repeatedly and never raises on network trouble (the proxy keeps enforcing locally)."""
     def __init__(self, client: CloudClient, state: CloudState, pm: PolicyManager, fw, *, forced_shadow: bool = False,
                  policy_every: float = 30.0, tick_every: float = 3.0, clock=time.time, on_change=None):
-        self.client, self.state, self.pm, self.fw, self.forced_shadow = client, state, pm, fw, forced_shadow
+        from panel_firewall.interfaces import attach
+        self.client, self.state, self.pm, self.forced_shadow = client, state, pm, forced_shadow
+        self.ep = attach(fw)      # the four public interfaces and nothing else: the control plane has no privileged path (tests/test_open_core_boundary.py)
+        self.fw = fw if not hasattr(fw, "holds") else None   # BOUNDARY EXCEPTION, local opt-in telemetry and threat-feed only (upload_telemetry, pull_threat_feed); see the test
         self.policy_every, self.tick_every, self.clock, self.on_change = policy_every, tick_every, clock, on_change
         self._last_policy = 0.0
         self._last_telemetry = 0.0
@@ -339,14 +342,8 @@ class CloudSync:
 
     # -- policy
     def apply_policy(self, pol: Policy) -> None:
-        old = self.fw.policy
-        self.fw.policy = pol
-        for c in self.fw.connectors:
-            if hasattr(c, "policy"):
-                c.policy = pol
-        self.fw.mode = "shadow" if self.forced_shadow else pol.mode
-        if old is not pol and old.sha256 != pol.sha256:
-            log.warning("cloud policy v%s active (mode: %s)%s", self.pm.version, self.fw.mode,
+        if self.ep.policy.install(pol, self.forced_shadow):
+            log.warning("cloud policy v%s active (mode: %s)%s", self.pm.version, self.ep.policy.mode,
                         " [local --shadow overrides]" if self.forced_shadow and pol.mode != "shadow" else "")
             if self.on_change:
                 self.on_change(pol)
@@ -365,16 +362,16 @@ class CloudSync:
     # -- events
     def upload_events(self, batch: int = 100) -> int:
         cur = self.state.cursor()
-        led, sent = self.fw.ledger, 0
-        all_seq = led.events(since_seq=cur["seq"], limit=1000)
-        last = all_seq[-1]["seq"] if all_seq else cur["seq"]
-        # receipts (executed / blocked / shadow) AND the consent lifecycle (held / approved / denied), in ledger order, through one path
+        sent, pol = 0, self.ep.policy.current()
+        page = self.ep.receipts.read(after_seq=cur["seq"], limit=1000)      # interface 2: receipts and the hold lifecycle, in ledger order, through one path
+        last = page["next_seq"]
         items: list[tuple[int, dict]] = []
-        for e in all_seq:
-            if e["event"] == "receipt" and "receipt" in e["data"]:
-                items.append((e["seq"], receipt_event(cur["ledger_id"], e["seq"], e["data"]["receipt"], e["data"]["detail"], self.fw.policy)))
-            elif e["event"] in _CONSENT_OUTCOME:
-                items.append((e["seq"], consent_event(cur["ledger_id"], e, self.fw.policy)))
+        for r in page["records"]:
+            if r["kind"] == "receipt":
+                items.append((r["seq"], receipt_event(cur["ledger_id"], r["seq"], r["receipt"], r["detail"], pol)))
+            else:
+                items.append((r["seq"], consent_event(cur["ledger_id"], r, pol)))
+        all_seq = page["records"]
         recs = [r for _s, r in items]
         for i in range(0, len(recs), batch):
             try:
@@ -436,12 +433,12 @@ class CloudSync:
     # -- approvals
     def register_pending(self) -> int:
         n = 0
-        for p in self.fw.ledger.pending():
+        for p in self.ep.holds.list():
             aid = p["approval_id"]
             if aid in self._registered and self.clock() - self._registered[aid] < 600:
                 continue
             args = p.get("args") or {}
-            rule = self.fw.policy.rule_for(p["tool"]) or {}
+            rule = self.ep.policy.current().rule_for(p["tool"]) or {}
             amt = args.get(rule.get("amount_field", "amount")) if isinstance(args, dict) else None
             amt = float(amt) if isinstance(amt, (int, float)) and not isinstance(amt, bool) and amt >= 0 else None
             from panel_firewall.firewall.summary import summarize
@@ -459,7 +456,7 @@ class CloudSync:
 
     def check_decisions(self, wait: int = 0) -> int:
         applied = 0
-        pend = {p["approval_id"]: p for p in self.fw.ledger.pending()}
+        pend = {p["approval_id"]: p for p in self.ep.holds.list()}
         for aid in list(self._registered):
             if aid not in pend:                       # decided locally (PIN) or executed: stop tracking
                 self._registered.pop(aid, None)
@@ -494,21 +491,19 @@ class CloudSync:
             log.error("cloud decision for %s refused (%s); action stays held", aid, why)
             return False
         self.state.use_nonce(d["nonce"])               # consumed before it is applied: a crash can never allow a second use
-        ok, msg = self.fw.ledger.approve(aid, f"cloud:{d.get('decided_by', '?')}", deny=(d["decision"] == "deny"),
-                                         reason="decided in Panel Cloud", proof={"cloud_nonce": d["nonce"], "cloud_sig": sig[:32], "cloud_decided_at": d.get("decided_at")})
+        ok, msg = self.ep.holds.decide(aid, d["decision"], f"cloud:{d.get('decided_by', '?')}", d["action_sha256"],
+                                       reason="decided in Panel Cloud", proof={"cloud_nonce": d["nonce"], "cloud_sig": sig[:32], "cloud_decided_at": d.get("decided_at")})
         log.info("cloud decision for %s: %s (%s)", aid, d["decision"], msg)
         return ok
 
     def check_unfreeze(self) -> bool:
         """If this proxy is frozen by its circuit breaker, ask the cloud whether a signed unfreeze decision exists for THIS freeze, and apply it
         only if everything checks out (signature, workspace, the exact freeze receipt, expiry, single-use nonce)."""
-        if self.fw.frozen() is None:
+        if self.ep.holds.frozen() is None:
             return False
-        from tenthlook_core import receipt as core
-        frozen = [r for r in self.fw.ledger.receipts() if "outcome=frozen" in r["reasons"]]
-        if not frozen:
+        local = self.ep.receipts.latest_freeze_receipt_sha256()
+        if local is None:
             return False
-        local = core.receipt_hash(frozen[-1])
         try:
             r = self.client.freeze()
         except CloudError as e:
@@ -528,7 +523,7 @@ class CloudSync:
         if why:
             log.error("cloud unfreeze refused (%s); writes stay frozen", why); return False
         self.state.use_nonce(d["nonce"])
-        ok, msg = self.fw.unfreeze(f"cloud:{d.get('decided_by', '?')}", proof={"cloud_nonce": d["nonce"], "cloud_sig": sig[:32], "cloud_decided_at": d.get("decided_at")})
+        ok, msg = self.ep.holds.unfreeze(f"cloud:{d.get('decided_by', '?')}", proof={"cloud_nonce": d["nonce"], "cloud_sig": sig[:32], "cloud_decided_at": d.get("decided_at")})
         log.info("cloud unfreeze: %s", msg)
         return ok
 

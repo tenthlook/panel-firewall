@@ -195,3 +195,15 @@ def test_policy_that_crashes_evaluation_is_demoted_automatically(tmp_path):
     for i in range(3):
         assert fw.handle(Action("fake.pay", {"amount": 1}, "c", f"k{i}")).status == "blocked"       # fail closed while it is broken
     assert st.version == 1 and fw.policy.sha256 == st.policy.sha256 and "100" in fw.policy.text     # reverted without a human
+
+
+def test_a_lapsed_lease_is_reported_and_never_stops_enforcement(tmp_path):
+    seed, pub = keypair(tmp_path)
+    st = store(tmp_path, pub)
+    st.offer(json.dumps(sign_bundle(GOOD, seed, 1, "2026-12-14T00:00:00Z", lease_seconds=60)))
+    import time
+    fresh, lapsed = st.status(time.time()), st.status(time.time() + 3600)
+    assert not fresh["stale"] and lapsed["stale"] and lapsed["enforcing"] and lapsed["version"] == 1
+    fw = Firewall(st.policy, Ledger(":memory:"), signer(), [FakeConnector()])
+    assert fw.handle(Action("fake.pay", {"amount": 5}, "c", "l1")).status == "executed"          # a stale lease changes nothing about the decision
+    assert fw.handle(Action("fake.pay", {"amount": 500}, "c", "l2")).status == "blocked"

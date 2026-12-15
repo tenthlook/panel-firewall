@@ -11,7 +11,8 @@ fields replicated worldwide in seconds and crash-looped the component that check
      falls inside that percentage, so a bundle can reach 5% of points, then 50%, then all, and stops being served where it misbehaves.
   5. SELF-HEALING. `report_internal_error()` counts policy-evaluation crashes since a swap; after `demote_after` of them the enforcement point
      reverts to the last good bundle by itself.
-  6. LOCAL. Nothing here talks to a network. The decision path never waits on a control plane: it reads two files.
+  6. LOCAL AND LEASED. Nothing here talks to a network. The decision path never waits on a control plane: it reads two files. A bundle may carry `lease_seconds`;
+     when the lease runs out without a renewal the point keeps enforcing the last good bundle and reports `stale` in `status()`. A lease never switches enforcement off.
 
 Layout of the store directory: `active.json` (what is being enforced), `last_good.json` (the bundle before it), `rejected.log` (why bundles were refused).
 """
@@ -37,7 +38,7 @@ log = logging.getLogger("panel_firewall.bundle")
 BUNDLE_TYPE = "panel.policy-bundle"
 BUNDLE_FORMAT = 1
 MAX_BYTES = 1 << 20
-KEYS = {"type", "format", "bundle_version", "created", "policy_yaml", "policy_sha256", "rollout", "pubkey", "signature"}
+KEYS = {"type", "format", "bundle_version", "created", "lease_seconds", "policy_yaml", "policy_sha256", "rollout", "pubkey", "signature"}
 
 
 class BundleRejected(Exception):
@@ -55,8 +56,8 @@ def _no_nulls(v, path="policy"):
             _no_nulls(x, f"{path}[{i}]")
 
 
-def sign_bundle(policy_yaml: str, signing_seed: str, bundle_version: int, created: str, percent: int = 100, soak_seconds: int = 0) -> dict:
-    body = {"type": BUNDLE_TYPE, "format": BUNDLE_FORMAT, "bundle_version": bundle_version, "created": created, "policy_yaml": policy_yaml,
+def sign_bundle(policy_yaml: str, signing_seed: str, bundle_version: int, created: str, percent: int = 100, soak_seconds: int = 0, lease_seconds: int = 0) -> dict:
+    body = {"type": BUNDLE_TYPE, "format": BUNDLE_FORMAT, "bundle_version": bundle_version, "created": created, "lease_seconds": lease_seconds, "policy_yaml": policy_yaml,
             "policy_sha256": sha256_hex(policy_yaml), "rollout": {"percent": percent, "soak_seconds": soak_seconds}, "pubkey": crypto.public_from_private(signing_seed)}
     return {**body, "signature": crypto.sign_bytes(signing_seed, canonical(body).encode())}
 
@@ -82,6 +83,8 @@ def check_bundle(data: bytes | str, trusted_pubkey: str, current_version: int = 
                 raise BundleRejected(f"{k} must be a non-empty string")
         if isinstance(env["bundle_version"], bool) or not isinstance(env["bundle_version"], int) or env["bundle_version"] < 1:
             raise BundleRejected("bundle_version must be an integer >= 1")
+        if isinstance(env["lease_seconds"], bool) or not isinstance(env["lease_seconds"], int) or env["lease_seconds"] < 0:
+            raise BundleRejected("lease_seconds must be an integer >= 0 (0 = no lease)")
         ro = env["rollout"]
         if not (isinstance(ro, dict) and set(ro) == {"percent", "soak_seconds"}
                 and all(isinstance(ro[k], int) and not isinstance(ro[k], bool) for k in ro) and 0 <= ro["percent"] <= 100 and ro["soak_seconds"] >= 0):
@@ -183,6 +186,20 @@ class BundleStore:
                 f.write(json.dumps({"what": what, "why": why, "serving_version": self.version}) + "\n")
         except OSError:
             pass
+
+    def status(self, now: float | None = None) -> dict:
+        """Health of the bundle in force. `stale` is information only: a bundle whose lease ran out is STILL ENFORCED (the control plane being away must never change a
+        decision, loosen enforcement or stop it); staleness is surfaced so a human can see that the point has not heard from its control plane."""
+        import time as _t
+        now = _t.time() if now is None else now
+        try:
+            age = max(0.0, now - (self.dir / "active.json").stat().st_mtime)
+            env = json.loads((self.dir / "active.json").read_text())
+            lease = int(env["lease_seconds"])
+        except (OSError, ValueError, KeyError, TypeError):
+            age, lease = 0.0, 0
+        return {"version": self.version, "policy_sha256": self.policy.sha256 if self.policy else None, "age_seconds": round(age, 1),
+                "lease_seconds": lease, "stale": bool(lease and age > lease), "enforcing": self.policy is not None}
 
     # -- an offered bundle. Never raises.
     def offer(self, data: bytes | str) -> Offer:

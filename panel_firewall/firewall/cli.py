@@ -346,7 +346,7 @@ def cmd_bundle_sign(a):
     from panel_firewall.firewall.bundle import check_bundle, sign_bundle
     from panel_firewall.firewall.receipts import Signer
     sg = Signer.load(a.key)
-    env = sign_bundle(Path(a.policy).read_text(), sg.seed, a.bundle_version, dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), a.percent, a.soak_seconds)
+    env = sign_bundle(Path(a.policy).read_text(), sg.seed, a.bundle_version, dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), a.percent, a.soak_seconds, a.lease_seconds)
     check_bundle(json.dumps(env), sg.pubkey)         # never emit a bundle the strict check would refuse
     Path(a.out).write_text(json.dumps(env, indent=1))
     print(f"wrote {a.out}: version {a.bundle_version}, rollout {a.percent}%, policy sha256 {env['policy_sha256'][:16]}..")
@@ -585,7 +585,7 @@ def main(argv=None) -> int:
     p.add_argument("--policy", help="policy file to compare against the receipt's policy hash"); p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("bundle-sign", help="sign a policy file into a policy bundle (signed, strictly validated, with a rollout percentage)")
     p.add_argument("--policy", required=True); p.add_argument("--key", required=True); p.add_argument("--out", required=True)
-    p.add_argument("--bundle-version", type=int, required=True); p.add_argument("--percent", type=int, default=100); p.add_argument("--soak-seconds", type=int, default=0)
+    p.add_argument("--bundle-version", type=int, required=True); p.add_argument("--percent", type=int, default=100); p.add_argument("--soak-seconds", type=int, default=0); p.add_argument("--lease-seconds", type=int, default=0, help="freshness window; a lapsed lease is reported as stale and NEVER stops enforcement")
     p.set_defaults(fn=cmd_bundle_sign)
     p = sub.add_parser("bundle-verify", help="check a policy bundle the way an enforcement point would (exit 1 and the reason if it would be rejected)")
     p.add_argument("bundle"); p.add_argument("--pubkey", required=True); p.set_defaults(fn=cmd_bundle_verify)
