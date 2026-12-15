@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from panel_firewall.firewall import anomaly, taint, telemetry
 from panel_firewall.firewall.connector import Connector
+from panel_firewall.firewall.counterexample import cx, num
 from panel_firewall.firewall.ledger import Ledger, approval_id
 from panel_firewall.firewall.policy import (
     LedgerState,
@@ -161,7 +162,7 @@ class Firewall:
         return out
 
     # -------------------------------------------------------------- cross-tool outflow
-    def _outflow_reasons(self, action: Action, now: float) -> list[str]:
+    def _outflow_reasons(self, action: Action, now: float) -> list[tuple[str, dict]]:
         """`max_total_outflow`: money out summed across the listed tools, every session. Returns block reasons (empty = fine or not applicable)."""
         mo = self.policy.raw.get("max_total_outflow")
         if not mo or action.tool not in mo["tools"]:
@@ -170,12 +171,16 @@ class Firewall:
             return []
         amt = self._amount(action)
         if amt is None or amt < 0 or amt != amt or amt == float("inf"):
-            return [f"total outflow: '{(self.policy.rule_for(action.tool) or {}).get('amount_field', 'amount')}' is missing or not a finite "
-                    f"non-negative number, so it cannot be counted against the outflow cap"]
+            af = (self.policy.rule_for(action.tool) or {}).get("amount_field", "amount")
+            return [(f"total outflow: '{af}' is missing or not a finite non-negative number, so it cannot be counted against the outflow cap",
+                     cx("outflow_amount_invalid", field=af))]
         since, me = now - float(mo["per_seconds"]), action.key()
         total = sum(a or 0 for t in mo["tools"] for _ts, a in self.ledger.executed_for(t, since) + self.ledger.reserved_for(t, since, None, me))
         if total + amt > mo["amount"]:
-            return [f"total outflow: {total + amt:g} across {', '.join(mo['tools'])} in {mo['per_seconds']:g}s would exceed {mo['amount']:g}"]
+            return [(f"total outflow: {total + amt:g} across {', '.join(mo['tools'])} in {mo['per_seconds']:g}s would exceed {mo['amount']:g}",
+                     cx("outflow_cap", cumulative=num(total + amt), already=num(total), this_action=num(amt), maximum=num(mo["amount"]),
+                        excess=num(total + amt - mo["amount"]), max_allowable=num(max(0, mo["amount"] - total)), per_seconds=num(mo["per_seconds"]),
+                        tools=list(mo["tools"])))]
         return []
 
     # -------------------------------------------------------------- circuit breaker
@@ -189,13 +194,14 @@ class Firewall:
             log.exception("taint: could not read the result's fields")
             return None
 
-    def _taint_reasons(self, action: Action) -> list[str]:
+    def _taint_reasons(self, action: Action) -> list[tuple[str, dict]]:
         """Block reasons when `action` is an external send and an earlier step of this conversation read a sensitive field. Same shape as `_outflow_reasons`."""
         cfg = taint.settings(self.policy)
         if cfg is None or not taint.is_send(cfg, action.tool, action.args):
             return []
         seen = self.ledger.taint_for(action.conversation_id)
-        return [f"{field} was read at step {info['first_step']}; {action.tool} would send data out of this conversation after that read"
+        return [(f"{field} was read at step {info['first_step']}; {action.tool} would send data out of this conversation after that read",
+                 cx("taint", field=field, read_at_step=info["first_step"], tool=action.tool))
                 for field, info in sorted(seen.items(), key=lambda kv: kv[1]["first_step"])]
 
     def _breaker(self) -> dict | None:
@@ -294,11 +300,12 @@ class Firewall:
         except Exception:
             return None
 
-    def _blocked(self, action: Action, key: str, reasons: list[str], event="blocked", trip: bool = True) -> Outcome:
+    def _blocked(self, action: Action, key: str, reasons: list[str], event="blocked", trip: bool = True, cxs: list[dict] | None = None) -> Outcome:
         """`trip=False` for blocks that are not evidence of a misbehaving agent (a human's denial, a freeze already in force)."""
-        v = Verdict(BLOCK, reasons)
+        v = Verdict(BLOCK, reasons, list(cxs or []))
         try:
-            self.ledger.append(key, action.conversation_id, action.tool, event, {"reasons": reasons, "action_sha": _safe_sha(action), "trip": 1 if trip else 0})
+            self.ledger.append(key, action.conversation_id, action.tool, event, {"reasons": reasons, "action_sha": _safe_sha(action), "trip": 1 if trip else 0,
+                                                                                    **({"counterexamples": v.counterexamples} if v.counterexamples else {})})
         except Exception:
             log.error("ledger unavailable while recording a block")
         rec = self._receipt(action, key, v, "blocked", None) if _signable(action) else None
@@ -352,19 +359,21 @@ class Firewall:
                 key = action.key()
             except Exception:
                 key = "invalid"
-            return Outcome("blocked", Verdict(BLOCK, [f"internal error ({type(e).__name__}); blocked for safety"]), idempotency_key=key)
+            return Outcome("blocked", Verdict(BLOCK, [f"internal error ({type(e).__name__}); blocked for safety"], [cx("internal_error", error=type(e).__name__)]), idempotency_key=key)
 
     def _handle(self, action: Action) -> Outcome:
         if not isinstance(action.tool, str) or not action.tool or not isinstance(action.args, dict):
-            return Outcome("blocked", Verdict(BLOCK, ["malformed call: tool must be a string and arguments an object"]))
+            return Outcome("blocked", Verdict(BLOCK, ["malformed call: tool must be a string and arguments an object"],
+                                              [cx("malformed_call", why="tool must be a string and arguments an object")]))
         try:
             key, sha = action.key(), action.sha()
         except (TypeError, ValueError) as e:
-            return Outcome("blocked", Verdict(BLOCK, [f"arguments are not valid JSON data ({type(e).__name__})"]))
+            return Outcome("blocked", Verdict(BLOCK, [f"arguments are not valid JSON data ({type(e).__name__})"],
+                                              [cx("malformed_call", why=f"arguments are not valid JSON data ({type(e).__name__})")]))
         led, now = self.ledger, self.clock()
         known = led.action_sha_for_key(key)
         if action.idempotency_key and known and known != sha:
-            return self._blocked(action, key, ["idempotency key was already used for a different action"])
+            return self._blocked(action, key, ["idempotency key was already used for a different action"], cxs=[cx("idempotency_conflict", key=key)])
         conn_early = self.connector_for(action.tool)
         is_read = conn_early is not None and self._risk(action.tool, conn_early) == "read"
         # A tool with `sql_arg` is one tool (one declared risk) covering every statement it's handed. Its *declared*
@@ -394,17 +403,17 @@ class Firewall:
                 ask = True
             if ask:
                 return self._blocked(action, key, ["this exact action already ran in shadow mode, before enforcement was on, and enforcement would not "
-                                                   "have allowed it; it is not replayed as a success and it is not run again"], trip=False)
+                                                   "have allowed it; it is not replayed as a success and it is not run again"], trip=False, cxs=[cx("shadow_replay", key=key)])
         if prior is not None:  # a repeat of something already done: replay, never run again
             res = Result(True, prior.get("result_id"), prior.get("output"))
             return Outcome("replayed", Verdict(ALLOW, ["already executed; returning the recorded result"]), res,
                            idempotency_key=key)
         conn = self.connector_for(action.tool)
         if conn is None:
-            return self._blocked(action, key, [f"unknown action '{action.tool}': no connector handles it (default deny)"])
+            return self._blocked(action, key, [f"unknown action '{action.tool}': no connector handles it (default deny)"], cxs=[cx("no_connector", tool=action.tool)])
         try:
             if self._breaker() and self._risk(action.tool, conn) != "read" and led.freeze_state() is not None:
-                return self._blocked(action, key, ["circuit breaker: writes are frozen after repeated blocked actions until a human unfreezes (usepanel unfreeze)"], trip=False)
+                return self._blocked(action, key, ["circuit breaker: writes are frozen after repeated blocked actions until a human unfreezes (usepanel unfreeze)"], trip=False, cxs=[cx("circuit_breaker")])
             # Check and reservation are ONE write (BEGIN IMMEDIATE): other threads and processes wait here, so each check sees every
             # earlier admitted call's delta. A call that would breach fails HERE, not later at record time.
             reserving = (self.mode in ENFORCE and self._risk(action.tool, conn) != "read" and not skip_cache
@@ -413,10 +422,12 @@ class Firewall:
             reserving = reserving or (tcfg is not None and self.mode in ENFORCE and not skip_cache and self._risk(action.tool, conn) != "read"
                                       and taint.is_send(tcfg, action.tool, action.args))
             with (led.exclusive() if reserving else nullcontext()):
-                out_reasons = self._outflow_reasons(action, now) + self._taint_reasons(action)    # before the per-tool rules; folded into the verdict so shadow mode records it too
+                pre = self._outflow_reasons(action, now) + self._taint_reasons(action)    # before the per-tool rules; folded into the verdict so shadow mode records it too
+                out_reasons = [r for r, _ in pre]
                 v = conn.validate(action, self.policy, self._state(action.tool, now, action), now)
                 if out_reasons:
-                    v = Verdict(BLOCK, out_reasons + (v.reasons if v.decision == BLOCK else []))
+                    v = Verdict(BLOCK, out_reasons + (v.reasons if v.decision == BLOCK else []),
+                                [c for _, c in pre] + (v.counterexamples if v.decision == BLOCK else []))
                 if reserving and v.decision != BLOCK:
                     holder, owner = self._resv.get(), uuid.uuid4().hex
                     if led.reserve(key, owner, action.conversation_id, action.tool, self._amount(action), self.transactions.current.get(),
@@ -427,7 +438,7 @@ class Firewall:
             fo = self._fail_open(action, f"validation failed: {type(e).__name__}")
             if fo is not None:
                 return fo
-            return self._blocked(action, key, [f"validation failed ({type(e).__name__}: {e}); blocked for safety"])
+            return self._blocked(action, key, [f"validation failed ({type(e).__name__}: {e}); blocked for safety"], cxs=[cx("internal_error", error=type(e).__name__)])
         anoms, asev = anomaly.check(self.policy, led, action, key, now)
         hold_at = (anomaly.settings(self.policy) or {}).get("hold_severity")
         if anoms and hold_at is not None and asev >= hold_at and self.mode != "shadow" and self._risk(action.tool, conn) != "read" and v.decision != BLOCK:
@@ -438,7 +449,7 @@ class Firewall:
         if self.mode == "shadow":
             return self._shadow(action, key, sha, conn, v, skip_cache)
         if v.decision == BLOCK:
-            return self._blocked(action, key, v.reasons)
+            return self._blocked(action, key, v.reasons, cxs=v.counterexamples)
         if self.mode == "dry_run":
             r = conn.execute(action, "dry_run")
             led.append(key, action.conversation_id, action.tool, "dry_run",
@@ -449,7 +460,7 @@ class Firewall:
         approver = None
         if v.decision == NEEDS_CONSENT:
             if led.consent_state(key) == "denied":
-                return self._blocked(action, key, ["a human denied this action"], trip=False)
+                return self._blocked(action, key, ["a human denied this action"], trip=False, cxs=[cx("human_denied", key=key)])
             ap = led.approved_for(key, sha)
             if ap is None:
                 aid = approval_id(key)
@@ -460,7 +471,7 @@ class Firewall:
                 ap = self._wait_for_approval(key, sha)
                 if ap is None:
                     if led.consent_state(key) == "denied":
-                        return self._blocked(action, key, ["a human denied this action"], trip=False)
+                        return self._blocked(action, key, ["a human denied this action"], trip=False, cxs=[cx("human_denied", key=key)])
                     before = self._capture_before(conn, action)
                     rec = self._receipt(action, key, v, "needs_consent", None, before_state=before) if self.capture_state else None
                     return Outcome("needs_consent", v, approval_id=aid, idempotency_key=key, receipt=rec)
@@ -542,7 +553,7 @@ class Firewall:
             return Outcome("replayed", Verdict(ALLOW, ["already executed"]),
                            Result(True, prior.get("result_id"), prior.get("output")), idempotency_key=key)
         if status == "in_flight":
-            return Outcome("in_flight", Verdict(BLOCK, ["this action is already running (or a previous run's outcome is unknown); not run again"]),
+            return Outcome("in_flight", Verdict(BLOCK, ["this action is already running (or a previous run's outcome is unknown); not run again"], [cx("in_flight", key=key)]),
                            idempotency_key=key)
         before = self._capture_before(conn, action)
         try:

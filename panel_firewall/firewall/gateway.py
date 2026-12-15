@@ -49,6 +49,10 @@ def explain(o: Outcome, cite_mode: str = "instruct") -> dict:
     if o.receipt:
         meta["receipt_signature"] = o.receipt["signature"][:32]
     why = "\n".join(f"- {r}" for r in o.verdict.reasons)
+    if o.verdict.counterexamples:
+        from panel_firewall.firewall.counterexample import explain as _cx_explain
+        why += "\nThe numbers:\n" + "\n".join(f"- {_cx_explain(c)}" for c in o.verdict.counterexamples)
+        meta["counterexamples"] = o.verdict.counterexamples
     if o.status == "blocked":
         return text_result(f"BLOCKED by Panel policy. This action was NOT executed.\nReasons:\n{why}\n"
                            "Do not retry the same call. Change the request so it complies (smaller amount, narrower WHERE, "

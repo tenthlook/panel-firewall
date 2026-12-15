@@ -9,6 +9,7 @@ from __future__ import annotations
 from panel_firewall.execute.executor import CLAIM
 from panel_firewall.firewall.connector import Connector
 from panel_firewall.firewall.policy import Policy
+from panel_firewall.firewall.counterexample import cx
 from panel_firewall.firewall.types import Action, ActionSchema, Result, sha256_hex
 from panel_firewall.guard.check import check_reply
 from panel_firewall.guard.policy import Policy as StorePolicy
@@ -38,15 +39,16 @@ class ShopifyConnector(Connector):
             return self.orders.get_order(order_id)
 
     def facts(self, action: Action, policy: Policy) -> dict:
-        a, block = action.args, []
+        a, block, bcx = action.args, [], []
         oid = a.get("order_id")
         if not isinstance(oid, str) or not oid:
-            return {"block_reasons": ["order_id must be a non-empty string"]}
+            return {"block_reasons": ["order_id must be a non-empty string"], "block_counterexamples": [cx("connector_field", field="order_id", why="order_id must be a non-empty string")]}
         order = self._order(oid)
         if order is None:
-            return {"block_reasons": [f"order {oid} not found"]}
+            return {"block_reasons": [f"order {oid} not found"], "block_counterexamples": [cx("connector_field", field="order_id", why=f"order {oid} not found")]}
         if not order.get("test") and not self.allow_live:
             block.append("not a Shopify test order (live orders need PANEL_ALLOW_LIVE_ORDERS)")
+            bcx.append(cx("connector_field", field="order_id", why="not a Shopify test order (live orders need PANEL_ALLOW_LIVE_ORDERS)"))
         if self.store_policy is not None:
             kind = "refund" if action.tool == "shopify.refund" else "discount"
             claim = {"type": CLAIM[kind], "status": "promise"}
@@ -59,7 +61,8 @@ class ShopifyConnector(Connector):
                 block += [v["reason"] for v in chk["violations"]] + list(chk.get("unverified") or [])
         elif action.tool == "shopify.refund" and isinstance(a.get("amount"), (int, float)) and a["amount"] > order.get("amount", 0):
             block.append(f"amount {a['amount']} is more than the {order.get('amount')} still refundable")
-        return {"block_reasons": block}
+            bcx.append(cx("refundable", amount=a["amount"], refundable=order.get("amount", 0)))
+        return {"block_reasons": block, "block_counterexamples": bcx if len(bcx) == len(block) else bcx + [cx("connector_field", field="(store policy)", why=r) for r in block[len(bcx):]]}
 
     def execute(self, action: Action, mode: str) -> Result:
         if mode == "dry_run":

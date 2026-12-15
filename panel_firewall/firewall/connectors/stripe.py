@@ -15,6 +15,7 @@ import httpx
 
 from panel_firewall.firewall.connector import Connector
 from panel_firewall.firewall.policy import Policy
+from panel_firewall.firewall.counterexample import cx
 from panel_firewall.firewall.types import (
     Action,
     ActionSchema,
@@ -74,17 +75,21 @@ class StripeConnector(Connector):
         ]
 
     def facts(self, action: Action, policy: Policy) -> dict:
-        a, block = action.args, []
+        a, block, cxs = action.args, [], []
+
+        def bad(field, why):
+            block.append(why)
+            cxs.append(cx("connector_field", field=field, why=why))
         if to_cents(a.get("amount_usd")) is None:
-            block.append("amount_usd must be a positive number with at most 2 decimal places")
+            bad("amount_usd", "amount_usd must be a positive number with at most 2 decimal places")
         if action.tool == "stripe.refund" and not (isinstance(a.get("payment_intent"), str) and PI_RE.match(a["payment_intent"])):
-            block.append("payment_intent must look like pi_... or ch_...")
+            bad("payment_intent", "payment_intent must look like pi_... or ch_...")
         if action.tool == "stripe.customer_credit" and not (isinstance(a.get("customer"), str) and CUS_RE.match(a["customer"])):
-            block.append("customer must look like cus_...")
+            bad("customer", "customer must look like cus_...")
         for k in ("reason", "description"):
             if k in a and not isinstance(a[k], str):
-                block.append(f"{k} must be a string")
-        return {"block_reasons": block}
+                bad(k, f"{k} must be a string")
+        return {"block_reasons": block, "block_counterexamples": cxs}
 
     def execute(self, action: Action, mode: str) -> Result:
         a = action.args

@@ -65,9 +65,13 @@ class Action:
 class Verdict:
     decision: str                        # allow | needs_consent | block
     reasons: list[str] = field(default_factory=list)
+    counterexamples: list[dict] = field(default_factory=list)     # structured numbers / field names behind the refusal (counterexample.py); empty for allow
 
     def to_dict(self) -> dict:
-        return {"decision": self.decision, "reasons": list(self.reasons)}
+        d = {"decision": self.decision, "reasons": list(self.reasons)}
+        if self.counterexamples:
+            d["counterexamples"] = list(self.counterexamples)
+        return d
 
 
 @dataclass
@@ -90,4 +94,5 @@ def merge(*verdicts: Verdict) -> Verdict:
     worst = max((v.decision for v in verdicts), key=order.__getitem__, default=ALLOW)
     if worst == ALLOW:
         return Verdict(ALLOW, [r for v in verdicts for r in v.reasons][:1] or ["no rule objected"])
-    return Verdict(worst, [r for v in verdicts if v.decision == worst for r in v.reasons])
+    return Verdict(worst, [r for v in verdicts if v.decision == worst for r in v.reasons],
+                   [c for v in verdicts if v.decision == worst for c in v.counterexamples])

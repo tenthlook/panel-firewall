@@ -59,6 +59,7 @@ from pathlib import Path
 import yaml
 
 from panel_firewall.firewall import expr
+from panel_firewall.firewall.counterexample import cx, num
 from panel_firewall.firewall.types import (
     ALLOW,
     BLOCK,
@@ -321,39 +322,47 @@ def _cond(c: dict, args: dict) -> bool | None:
 def evaluate(action: Action, rule: dict | None, facts: dict, state: LedgerState, now: float) -> Verdict:
     """The decision. Pure. `rule` None means the action is not in the policy -> block."""
     if rule is None:
-        return Verdict(BLOCK, [f"unknown action '{action.tool}': not listed in the policy (default deny)"])
+        return Verdict(BLOCK, [f"unknown action '{action.tool}': not listed in the policy (default deny)"], [cx("unknown_action", tool=action.tool)])
     if not isinstance(action.args, dict):
-        return Verdict(BLOCK, ["arguments must be a JSON object"])
+        return Verdict(BLOCK, ["arguments must be a JSON object"], [cx("malformed_call", why="arguments must be a JSON object")])
     blocks: list[str] = []
+    cxs: list[dict] = []
     consent: list[str] = []
     args = action.args
     if rule.get("allowed", True) is not True:
         blocks.append(f"'{action.tool}' is not allowed by policy")
+        cxs.append(cx("not_allowed", tool=action.tool))
     for f in rule.get("required_fields", []):
         if args.get(f) is None:
             blocks.append(f"missing required field '{f}'")
+            cxs.append(cx("missing_field", field=f))
     amount = None
     needs_amount = any(k in rule for k in ("max_amount", "consent_over_amount", "max_total_amount"))
     if needs_amount:
         af = rule.get("amount_field", "amount")
         if af not in args or args[af] is None:
             blocks.append(f"missing amount field '{af}'")
+            cxs.append(cx("missing_field", field=af))
         else:
             amount = _number(args[af])
             if amount is None:
                 blocks.append(f"'{af}' must be a finite non-negative number (got {args[af]!r})")
+                cxs.append(cx("bad_amount", field=af, value=repr(args[af])))
     if amount is not None:
         if "max_amount" in rule and amount > rule["max_amount"]:
             blocks.append(f"amount {amount:g} exceeds the maximum {rule['max_amount']:g}")
+            cxs.append(cx("max_amount", amount=num(amount), maximum=num(rule["max_amount"]), excess=num(amount - rule["max_amount"])))
         elif "consent_over_amount" in rule and amount > rule["consent_over_amount"]:
             consent.append(f"amount {amount:g} is over {rule['consent_over_amount']:g}; a human must approve")
     if "max_rows" in rule or "consent_over_rows" in rule:
         rows = facts.get("rows")
         if rows is None:
             blocks.append("row count could not be determined")
+            cxs.append(cx("rows_unknown"))
         else:
             if "max_rows" in rule and rows > rule["max_rows"]:
                 blocks.append(f"would affect {rows} rows; the maximum is {rule['max_rows']}")
+                cxs.append(cx("max_rows", rows=rows, maximum=rule["max_rows"], excess=rows - rule["max_rows"]))
             elif "consent_over_rows" in rule and rows > rule["consent_over_rows"]:
                 consent.append(f"would affect {rows} rows; over {rule['consent_over_rows']} needs approval")
     for fld, globs in (rule.get("protected") or {}).items():
@@ -362,6 +371,7 @@ def evaluate(action: Action, rule: dict | None, facts: dict, state: LedgerState,
             for g in globs:
                 if fnmatch.fnmatchcase(val, str(g).lower()):
                     blocks.append(f"'{fld}'={args[fld]!r} matches protected resource '{g}'")
+                    cxs.append(cx("protected_value", field=fld, value=str(args[fld]), pattern=str(g)))
     for key, bucket, label in (("block_if", blocks, "blocked"), ("consent_if", consent, "needs approval")):
         for c in rule.get(key, []):
             if "expr" in c:
@@ -369,17 +379,24 @@ def evaluate(action: Action, rule: dict | None, facts: dict, state: LedgerState,
                 r, trace = expr.evaluate(parsed, args, state.tx_steps, c.get("tolerance", 0), state.tx_acc)
                 if r is None:
                     bucket.append(f"cannot evaluate '{c['expr']}' ({expr.describe(parsed, trace)}); " + ("blocking" if key == "block_if" else "asking a human"))
+                    if key == "block_if":
+                        cxs.append(cx("unevaluable", field=c["expr"]))
                 elif r:
                     bucket.append(f"{label}: {expr.describe(parsed, trace)}")
+                    if key == "block_if":
+                        cxs.append(cx("block_if_expr", expr=c["expr"], detail=expr.describe(parsed, trace)))
                 continue
             r = _cond(c, args)
             if r is None:
                 if key == "block_if":
                     blocks.append(f"cannot evaluate condition on '{c['field']}' (wrong type)")
+                    cxs.append(cx("unevaluable", field=c["field"]))
                 else:
                     consent.append(f"cannot evaluate condition on '{c['field']}'; asking a human")
             elif r:
                 bucket.append(f"{label}: {c['field']} {c['op']} {c.get('value')!r}")
+                if key == "block_if":
+                    cxs.append(cx("block_if", field=c["field"], op=c["op"], value=c.get("value"), actual=args.get(c["field"])))
     kinds = {str(k).lower() for k in rule.get("consent_sql_kinds", [])}
     if kinds and facts.get("sql_kind") in kinds:
         consent.append(f"{str(facts['sql_kind']).upper()} statements need approval by policy; a human must approve")
@@ -387,6 +404,7 @@ def evaluate(action: Action, rule: dict | None, facts: dict, state: LedgerState,
     if dg:
         if args.get(dg["field"]) in (None, ""):
             blocks.append(f"missing '{dg['field']}', which the duplicate guard needs")
+            cxs.append(cx("missing_field", field=dg["field"]))
         elif state.same_field:
             days = (now - max(state.same_field)) / 86400
             consent.append(f"{dg['field']} {args[dg['field']]!r} already had a {action.tool} {days:.1f} days ago "
@@ -396,26 +414,34 @@ def evaluate(action: Action, rule: dict | None, facts: dict, state: LedgerState,
         n = sum(1 for ts, _ in _window(state, rl) if ts > now - rl["per_seconds"])
         if n >= rl["max"]:
             blocks.append(f"rate limit: {n} already executed in the last {rl['per_seconds']:g}s (max {rl['max']})")
+            cxs.append(cx("rate_limit", executed=n, maximum=rl["max"], per_seconds=num(rl["per_seconds"])))
     ev = rule.get("entity_velocity")
     if ev:
         if args.get(ev["field"]) in (None, ""):
             blocks.append(f"entity velocity: missing '{ev['field']}', which the velocity rule needs")
+            cxs.append(cx("missing_field", field=ev["field"]))
         else:
             n = sum(1 for ts in state.entity if ts > now - ev["per_seconds"])
             if n >= ev["max_actions"]:
                 blocks.append(f"entity velocity: {ev['field']} already in {n} executed {action.tool} calls in the last {ev['per_seconds']:g}s "
                               f"(max {ev['max_actions']:g}), across all sessions")
+                cxs.append(cx("entity_velocity", field=ev["field"], executed=n, maximum=num(ev["max_actions"]), per_seconds=num(ev["per_seconds"])))
     mt = rule.get("max_total_amount")
     if mt and amount is not None:
         total = sum(a or 0 for ts, a in _window(state, mt) if ts > now - mt["per_seconds"])
         if total + amount > mt["amount"]:
+            over, room = total + amount - mt["amount"], max(0, mt["amount"] - total)
             blocks.append(f"cumulative {total + amount:g} in {mt['per_seconds']:g}s would exceed {mt['amount']:g}")
+            cxs.append(cx("cumulative_cap", cumulative=num(total + amount), already=num(total), this_action=num(amount), maximum=num(mt["amount"]),
+                          excess=num(over), max_allowable=num(room), per_seconds=num(mt["per_seconds"])))
     if rule.get("require_consent"):
         consent.append("policy requires human approval")
     blocks += facts.get("block_reasons", [])
+    fb, fc = facts.get("block_reasons", []), facts.get("block_counterexamples", [])
+    cxs += fc + [cx("connector_field", field="(connector rule)", why=r) for r in fb[len(fc):]]     # a connector reason with no structured form still names its text
     consent += facts.get("consent_reasons", [])
     if blocks:
-        return Verdict(BLOCK, blocks)
+        return Verdict(BLOCK, blocks, cxs)
     if consent:
         return Verdict(NEEDS_CONSENT, consent)
     return Verdict(ALLOW, ["within policy"])

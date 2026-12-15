@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from panel_firewall.firewall import sqlguard
+from panel_firewall.firewall.counterexample import cx
 from panel_firewall.firewall.connector import Connector
 from panel_firewall.firewall.policy import Policy
 from panel_firewall.firewall.types import (
@@ -75,12 +76,14 @@ class McpUpstreamConnector(Connector):
     def facts(self, action: Action, policy: Policy) -> dict:
         rule = policy.rule_for(action.tool) or {}
         block: list[str] = []
+        bcx: list[dict] = []
         facts: dict = {}
         if rule.get("sql_arg"):
             a = sqlguard.analyze(action.args.get(rule["sql_arg"]), {**(policy.raw.get("sql") or {}), **(rule.get("sql") or {})},
                                  self._db_count)
             facts.update(a.facts())
             block += facts.pop("block_reasons")
+            bcx += facts.pop("block_counterexamples", [])
         if rule.get("path_args"):
             roots = [r for r in (resolve_path(x) for x in rule.get("allowed_roots", [])) if r]
             globs = rule.get("protected") or {}
@@ -93,14 +96,18 @@ class McpUpstreamConnector(Connector):
                     rp = resolve_path(v)
                     if rp is None:
                         block.append(f"'{name}' must be an absolute path string (got {v!r})")
+                        bcx.append(cx("path", field=name, path=str(v), why="must be an absolute path string"))
                         continue
                     if rule.get("allowed_roots") is not None and not any(
                             _fold(rp) == _fold(r) or _fold(rp).startswith(_fold(r).rstrip("/") + "/") for r in roots):
                         block.append(f"path {rp} is outside the allowed folders")
+                        bcx.append(cx("path", field=name, path=str(rp), why="outside the allowed folders"))
                     for g in globs.get(name, []) + globs.get("*", []):
                         if fnmatch.fnmatchcase(_fold(rp), _fold(str(g))):
                             block.append(f"path {rp} matches protected pattern '{g}'")
+                            bcx.append(cx("path", field=name, path=str(rp), why=f"matches protected pattern '{g}'"))
         facts["block_reasons"] = block + facts.get("block_reasons", [])
+        facts["block_counterexamples"] = bcx
         return facts
 
     def execute(self, action: Action, mode: str) -> Result:

@@ -16,6 +16,8 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from panel_firewall.firewall.counterexample import cx
+
 DEFAULTS = {"protected_tables": [], "allow_create": False, "allowed_statements": ["select", "insert", "update", "delete"]}
 _KIND = {"Select": "select", "Union": "select", "Intersect": "select", "Except": "select", "Insert": "insert",
          "Update": "update", "Delete": "delete", "Create": "create", "Drop": "drop", "TruncateTable": "truncate",
@@ -31,11 +33,17 @@ class SqlAnalysis:
     table_rows: int | None = None      # rows in the target table, from `schema` metadata or a live COUNT(*)
     rows_kind: str | None = None       # "counted" (live COUNT of the WHERE) | "estimated" (schema metadata, unique key) | "upper_bound" (whole table)
     block: list[str] = field(default_factory=list)
+    block_cx: list[dict] = field(default_factory=list)      # structured counterexamples (counterexample.py), one per block reason
     consent: list[str] = field(default_factory=list)
+
+    def add(self, msg: str, c: dict | None = None) -> None:
+        """Record a block reason with its counterexample; a reason with no number to give still names the statement kind and why."""
+        self.block.append(msg)
+        self.block_cx.append(c or cx("sql_statement", sql_kind=self.kind, why=msg))
 
     def facts(self) -> dict:
         return {"rows": self.rows, "sql_kind": self.kind, "tables": self.tables, "table_rows": self.table_rows, "rows_kind": self.rows_kind,
-                "block_reasons": self.block, "consent_reasons": self.consent}
+                "block_reasons": self.block, "block_counterexamples": self.block_cx, "consent_reasons": self.consent}
 
 
 def _arg(node, name: str):
@@ -89,7 +97,8 @@ def analyze(sql: str, settings: dict | None = None, count_rows=None) -> SqlAnaly
     out = SqlAnalysis()
     stmt, problems = parse_one_statement(sql)
     if problems:
-        out.block += problems
+        for m in problems:
+            out.add(m)
         return out
     name = type(stmt).__name__
     kind = _KIND.get(name)
@@ -98,11 +107,11 @@ def analyze(sql: str, settings: dict | None = None, count_rows=None) -> SqlAnaly
     if kind not in allowed:
         why = {"drop": "DROP", "truncate": "TRUNCATE", "alter": "ALTER", "pragma": "PRAGMA", "attach": "ATTACH",
                "detach": "DETACH", "command": "this kind of command"}.get(kind, name.upper())
-        out.block.append(f"{why} statements are not allowed")
+        out.add(f"{why} statements are not allowed")
         return out
     for n in stmt.walk():  # nested data-modifying / DDL nodes anywhere in the tree
         if n is not stmt and isinstance(n, _FORBIDDEN_NESTED):
-            out.block.append(f"a nested {type(n).__name__.upper()} inside the statement is not allowed")
+            out.add(f"a nested {type(n).__name__.upper()} inside the statement is not allowed")
             return out
     ctes = {c.alias_or_name.lower() for c in stmt.find_all(exp.CTE)}
     prot = {t.lower() for t in cfg["protected_tables"]}
@@ -110,11 +119,11 @@ def analyze(sql: str, settings: dict | None = None, count_rows=None) -> SqlAnaly
     out.tables = sorted({t.name.lower() for t in tables if t.name.lower() not in ctes})
     for t in out.tables:
         if t in prot:
-            out.block.append(f"table '{t}' is protected")
+            out.add(f"table '{t}' is protected")
         elif t.startswith("sqlite_") and kind != "select":
-            out.block.append(f"internal table '{t}' cannot be modified")
+            out.add(f"internal table '{t}' cannot be modified")
     if any(t in ctes for t in prot):
-        out.block.append("a CTE shadows a protected table name")
+        out.add("a CTE shadows a protected table name")
     if out.block:
         return out
     if kind in ("select",):
@@ -138,13 +147,14 @@ def analyze(sql: str, settings: dict | None = None, count_rows=None) -> SqlAnaly
                 out.rows, out.rows_kind = total, "upper_bound"
                 size = f"an estimated {total} of {total} rows in '{tname}'" if total is not None else f"every row in '{tname}' (the row count is unknown)"
                 why = "without a WHERE clause" if where is None else "with an always-true WHERE (the same as no WHERE)"
-                out.block.append(f"{kind.upper()} {why} would affect {size}; not allowed")
+                out.add(f"{kind.upper()} {why} would affect {size}; not allowed",
+                        cx("sql_unbounded", sql_kind=kind, table=tname, estimated_rows=total, table_rows=total))
                 return out
             if _arg(stmt, "from") or _arg(stmt.this, "joins") or _arg(stmt, "using"):
-                out.block.append(f"{kind.upper()} with FROM/JOIN is not supported by the row counter; use a simple WHERE")
+                out.add(f"{kind.upper()} with FROM/JOIN is not supported by the row counter; use a simple WHERE")
                 return out
             if not isinstance(target, exp.Table):
-                out.block.append("the statement target could not be determined")
+                out.add("the statement target could not be determined")
                 return out
             if count_rows is None and total is not None and cfg.get("schema"):
                 out.rows, out.rows_kind = _estimate_from_schema(where, tname, total, cfg["schema"])
@@ -158,7 +168,8 @@ def analyze(sql: str, settings: dict | None = None, count_rows=None) -> SqlAnaly
                 share = out.rows / total
                 if share > float(frac):
                     lead = "up to " if out.rows_kind == "upper_bound" else "an estimated "
-                    out.block.append(f"{kind.upper()} would affect {lead}{out.rows} of {total} rows in '{tname}' ({share:.0%}); the limit is {float(frac):.0%}")
+                    out.add(f"{kind.upper()} would affect {lead}{out.rows} of {total} rows in '{tname}' ({share:.0%}); the limit is {float(frac):.0%}",
+                            cx("sql_fraction", sql_kind=kind, table=tname, estimated_rows=out.rows, table_rows=total, share=round(share, 4), limit=float(frac)))
         elif kind == "insert":
             src = stmt.args.get("expression")
             if isinstance(src, exp.Values):
@@ -171,7 +182,7 @@ def analyze(sql: str, settings: dict | None = None, count_rows=None) -> SqlAnaly
             else:
                 out.rows = 1
     except (SqlglotError, KeyError, AttributeError, RecursionError) as e:
-        out.block.append(f"could not analyse the statement ({type(e).__name__}); blocked for safety")
+        out.add(f"could not analyse the statement ({type(e).__name__}); blocked for safety")
     return out
 
 
@@ -223,13 +234,13 @@ class RowCountUnavailable(Exception):
 
 def _count(count_rows, q: str, out: SqlAnalysis) -> int | None:
     if count_rows is None:
-        out.block.append("no database is configured to count the affected rows")
+        out.add("no database is configured to count the affected rows")
         return None
     try:
         return int(count_rows(q))
     except RowCountUnavailable as e:
-        out.block.append(str(e))
+        out.add(str(e))
         return None
     except Exception as e:
-        out.block.append(f"could not count the affected rows ({type(e).__name__}); blocked for safety")
+        out.add(f"could not count the affected rows ({type(e).__name__}); blocked for safety")
         return None
