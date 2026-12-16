@@ -43,11 +43,24 @@ llm = ["openai>=1"]          # only for eval/run_llm_eval.py
 usepanel = "panel_firewall.firewall.cli:main"
 panel-firewall = "panel_firewall.firewall.cli:main"   # so `pipx run panel-firewall demo` works
 
-[tool.setuptools.packages.find]
-include = ["panel_firewall*"]
+# Explicit package list (tests/test_packaging.py fails if a new panel_firewall subpackage is missing from it).
+# panel_firewall._kit is mapped to the repository root and ships ONLY the files listed under package-data: the verify kit and
+# eval/latency.py with exactly what it imports, in their repository layout, so `usepanel verify-kit` and `usepanel bench` run them
+# unmodified. The repository root must hold no .py files, or they would ship as modules of _kit.
+[tool.setuptools]
+packages = ["panel_firewall", "panel_firewall.shopify", "panel_firewall.firewall", "panel_firewall.firewall.connectors",
+            "panel_firewall.execute", "panel_firewall.guard", "panel_firewall.interfaces", "panel_firewall._kit"]
+
+[tool.setuptools.package-dir]
+"panel_firewall._kit" = "."
 
 [tool.setuptools.package-data]
 panel_firewall = ["guard/static/*", "guard/data/*"]
+"panel_firewall._kit" = [
+  "spec/panel_verify.py", "spec/SPEC.md", "spec/SCHEMA.md", "spec/LICENSE.md", "spec/*.schema.json", "spec/schema.history.json",
+  "spec/verify/*.py", "spec/verify/*.sh", "spec/verify/*.md", "spec/verify/*.txt", "spec/verify/sample*/*",
+  "eval/latency.py", "eval/run_eval.py", "eval/policy_eval.yaml", "tests/fw_helpers.py", "guard_data/policy_fictional_store.toml",
+]
 
 [tool.ruff.lint]
 # Style/strictness rules suppressed on purpose: the code fails closed with broad excepts (BLE001, S110), subprocess calls check results themselves. Real bugs (F, E9) stay enforced.

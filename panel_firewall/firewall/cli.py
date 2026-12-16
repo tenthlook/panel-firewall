@@ -28,6 +28,26 @@ def cmd_keygen(a):
     return 0
 
 
+def _kit() -> Path:
+    """The verify kit and benchmark shipped in the wheel (panel_firewall/_kit, laid out like the repository root)."""
+    import panel_firewall
+    return Path(panel_firewall.__file__).resolve().parent / "_kit"
+
+
+def cmd_verify_kit(a):
+    """Thin wrapper: run the shipped spec/verify/verify.sh unchanged (three sample logs, then the policy-at lookup)."""
+    import subprocess
+    kit = _kit() / "spec" / "verify"
+    print(f"Verify kit: {kit}", flush=True)
+    return subprocess.call(["sh", str(kit / "verify.sh")])
+
+
+def cmd_bench(a):
+    """Thin wrapper: run the shipped eval/latency.py unchanged with this Python."""
+    import subprocess
+    return subprocess.call([sys.executable, str(_kit() / "eval" / "latency.py"), "--out", a.out])
+
+
 def cmd_demo(a):
     """Zero-config walkthrough of the firewall in a temp dir (no key, policy, PIN or network needed)."""
     if getattr(a, "split", False):
@@ -604,6 +624,10 @@ def main(argv=None) -> int:
     p = sub.add_parser("demo", help="zero-setup demo: a simulated agent tries five actions and Panel blocks, holds and approves them (no config, no API keys)")
     p.add_argument("--no-color", action="store_true"); p.add_argument("--split", action="store_true", help="the split-transaction demo: parallel refunds vs a cumulative cap, then the rollback plan")
     p.set_defaults(fn=cmd_demo)
+    p = sub.add_parser("verify-kit", help="run the bundled verify kit: the standalone verifier on a good, a tampered and a truncated sample log")
+    p.set_defaults(fn=cmd_verify_kit)
+    p = sub.add_parser("bench", help="run the bundled latency benchmark (eval/latency.py) and write its JSON")
+    p.add_argument("--out", default="panel-latency.json"); p.set_defaults(fn=cmd_bench)
     p = sub.add_parser("keygen", help="create the Ed25519 receipt-signing key (outside the repo)")
     p.add_argument("--path"); p.add_argument("--force", action="store_true"); p.set_defaults(fn=cmd_keygen)
     p = sub.add_parser("fingerprint", help="show the fingerprint of the receipt-signing key, to compare with Panel Cloud before confirming it")

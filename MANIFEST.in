@@ -6,4 +6,8 @@ prune results
 prune guard_data
 prune guard_results
 prune scripts
+# shipped in the wheel as panel_firewall/_kit (see pyproject.toml); re-included after the prunes above
+include spec/panel_verify.py spec/SPEC.md spec/SCHEMA.md spec/LICENSE.md spec/*.schema.json spec/schema.history.json
+recursive-include spec/verify *.py *.sh *.md *.txt *.json
+include eval/latency.py eval/run_eval.py eval/policy_eval.yaml tests/fw_helpers.py guard_data/policy_fictional_store.toml
 global-exclude *.pyc __pycache__
