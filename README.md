@@ -175,6 +175,6 @@ Latency (Apple M4, loaded machine). These are three different operations; do not
 `panel_firewall/firewall/` firewall engine, connectors, gateway, receipts, claim blocker · `panel_firewall/guard/` support guard (v6.x frozen; v7) · `panel_firewall/execute/` executor and approval page · `eval/` and `results/` firewall evaluations (pre-registrations, hashes, raw rows) · `guard_data/`, `guard_results/` guard sets and runs (fictional store and orders) · `tests/`.
 
 ## Get help
-Need help setting up Panel on your MCP server? Email narensara@usepanel.dev or open an issue.
+Need help setting up Panel on your MCP server? Get in touch through [usepanel.dev/contact](https://usepanel.dev/contact), or open an issue.
 
 License: MIT (see LICENSE).
