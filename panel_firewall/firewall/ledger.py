@@ -31,6 +31,7 @@ CREATE INDEX IF NOT EXISTS events_key ON events(idem_key, seq);
 CREATE INDEX IF NOT EXISTS events_conv ON events(conversation_id, seq);
 CREATE INDEX IF NOT EXISTS events_conv_event ON events(conversation_id, event, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS one_execution ON events(idem_key) WHERE event = 'executed';
+CREATE INDEX IF NOT EXISTS events_receipt_tx ON events(json_extract(data, '$.detail.transaction_id'), seq) WHERE event = 'receipt';
 CREATE TABLE IF NOT EXISTS tx_accumulators (   -- running aggregates per open transaction: exact (Decimal text), updated in the SAME write as the step
   txid TEXT NOT NULL, field TEXT NOT NULL, n INTEGER NOT NULL, sum TEXT NOT NULL, min TEXT, max TEXT, bad INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (txid, field));
@@ -369,6 +370,14 @@ class Ledger:
         if conversation_id:
             q, a = q + " AND conversation_id=?", a + [conversation_id]
         rows = self._rows(q + " ORDER BY seq LIMIT ?", (*a, limit))
+        return [{"seq": r[0], "ts": r[1], "idem_key": r[2], "conversation_id": r[3], "tool": r[4], "event": r[5],
+                 "data": json.loads(r[6])} for r in rows]
+
+    def transaction_receipts(self, transaction_id: str) -> list[dict]:
+        """Receipt events whose detail names this transaction, in ledger order. Indexed (events_receipt_tx): a transaction boundary no
+        longer reads and parses the whole ledger, and there is no row cap (the scan it replaces stopped at the first 10**6 events)."""
+        rows = self._rows("SELECT seq, ts, idem_key, conversation_id, tool, event, data FROM events WHERE event='receipt' "
+                          "AND json_extract(data, '$.detail.transaction_id') = ? ORDER BY seq", (transaction_id,))
         return [{"seq": r[0], "ts": r[1], "idem_key": r[2], "conversation_id": r[3], "tool": r[4], "event": r[5],
                  "data": json.loads(r[6])} for r in rows]
 
