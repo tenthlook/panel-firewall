@@ -121,9 +121,8 @@ class TransactionManager:
         d = started['data']
         tx = Transaction(txid, started_at=started['ts'], expected_steps=d.get('expected_steps', []),
                          session=d.get('session', 'default'), parent_transaction_id=d.get('parent_transaction_id'))
-        for e in self.fw.ledger.events(limit=10**6):
-            if e['event'] == 'receipt' and e['data'].get('detail', {}).get('transaction_id') == txid:
-                tx.steps.append(Receipt(e['data']['receipt'], e['data']['detail']))
+        for e in self.fw.ledger.transaction_receipts(txid):
+            tx.steps.append(Receipt(e['data']['receipt'], e['data']['detail']))
         ended = next((e for e in reversed(events) if e['event'] == 'transaction_ended'), None)
         if ended:
             tx.status = ended['data']['status']

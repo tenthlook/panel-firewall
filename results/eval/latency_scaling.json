@@ -1,0 +1,148 @@
+{
+ "note": "Battery power for every run (the machine was not on AC). Compare sizes within a column, not with the AC figure on the site.",
+ "before_fix_origin_main_64111b9": [
+  {
+   "prefill_calls": 1000,
+   "receipts_before": 1000,
+   "prefill_seconds": 1.2,
+   "power": "Now drawing from 'Battery Power'",
+   "battery": "-InternalBattery-0 (id=6946915)\t57%; discharging; 5:28 remaining present: true",
+   "load_avg": "{ 3.79 2.73 2.46 }",
+   "handle": {
+    "n": 1000,
+    "p50_ms": 1.619,
+    "p95_ms": 2.523,
+    "p99_ms": 4.5968,
+    "max_ms": 14.9
+   },
+   "transaction": {
+    "n": 200,
+    "p50_ms": 224.7679,
+    "p95_ms": 264.139,
+    "p99_ms": 370.1332,
+    "max_ms": 617.9789
+   }
+  },
+  {
+   "prefill_calls": 10000,
+   "receipts_before": 10000,
+   "prefill_seconds": 12.5,
+   "power": "Now drawing from 'Battery Power'",
+   "battery": "-InternalBattery-0 (id=6946915)\t55%; discharging; 4:28 remaining present: true",
+   "load_avg": "{ 3.13 3.24 2.82 }",
+   "handle": {
+    "n": 1000,
+    "p50_ms": 1.7572,
+    "p95_ms": 4.2951,
+    "p99_ms": 6.7063,
+    "max_ms": 19.0703
+   },
+   "transaction": {
+    "n": 200,
+    "p50_ms": 1333.4788,
+    "p95_ms": 1599.8026,
+    "p99_ms": 2095.676,
+    "max_ms": 2507.1713
+   }
+  },
+  {
+   "prefill_calls": 100000,
+   "receipts_before": 100000,
+   "prefill_seconds": 167.9,
+   "power": "Now drawing from 'Battery Power'",
+   "battery": "-InternalBattery-0 (id=6946915)\t51%; discharging; 3:27 remaining present: true",
+   "load_avg": "{ 3.38 3.54 3.37 }",
+   "handle": {
+    "n": 1000,
+    "p50_ms": 1.9307,
+    "p95_ms": 3.5534,
+    "p99_ms": 6.1509,
+    "max_ms": 7.8395
+   },
+   "transaction": {
+    "n": 30,
+    "p50_ms": 19425.3732,
+    "p95_ms": 23697.5437,
+    "p99_ms": 24360.9484,
+    "max_ms": 24360.9484
+   }
+  }
+ ],
+ "after_fix": [
+  {
+   "prefill_calls": 1000,
+   "receipts_before": 1000,
+   "prefill_seconds": 1.2,
+   "power": "Now drawing from 'Battery Power'",
+   "battery": "-InternalBattery-0 (id=6946915)\t50%; discharging; (no estimate) present: true",
+   "load_avg": "{ 10.43 5.71 4.20 }",
+   "handle": {
+    "n": 1000,
+    "p50_ms": 1.8364,
+    "p95_ms": 3.1828,
+    "p99_ms": 4.8508,
+    "max_ms": 8.6274
+   },
+   "transaction": {
+    "n": 200,
+    "p50_ms": 1.6832,
+    "p95_ms": 3.6557,
+    "p99_ms": 4.6841,
+    "max_ms": 10.6489
+   }
+  },
+  {
+   "prefill_calls": 10000,
+   "receipts_before": 10000,
+   "prefill_seconds": 12.6,
+   "power": "Now drawing from 'Battery Power'",
+   "battery": "-InternalBattery-0 (id=6946915)\t50%; discharging; (no estimate) present: true",
+   "load_avg": "{ 8.77 5.57 4.18 }",
+   "handle": {
+    "n": 1000,
+    "p50_ms": 1.8208,
+    "p95_ms": 4.4346,
+    "p99_ms": 8.0052,
+    "max_ms": 40.1058
+   },
+   "transaction": {
+    "n": 200,
+    "p50_ms": 1.7004,
+    "p95_ms": 4.1581,
+    "p99_ms": 4.6998,
+    "max_ms": 5.3457
+   }
+  },
+  {
+   "prefill_calls": 100000,
+   "receipts_before": 100000,
+   "prefill_seconds": 192.6,
+   "power": "Now drawing from 'Battery Power'",
+   "battery": "-InternalBattery-0 (id=6946915)\t49%; discharging; 4:00 remaining present: true",
+   "load_avg": "{ 2.48 3.90 3.74 }",
+   "handle": {
+    "n": 1000,
+    "p50_ms": 2.5008,
+    "p95_ms": 6.4483,
+    "p99_ms": 10.1461,
+    "max_ms": 13.2084
+   },
+   "transaction": {
+    "n": 200,
+    "p50_ms": 3.6748,
+    "p95_ms": 8.5125,
+    "p99_ms": 9.2187,
+    "max_ms": 11.8718
+   }
+  }
+ ],
+ "ab_same_100k_ledger": [
+  "built 100k with old code in 200.9 s",
+  "0 old {\"p50\": 2.5564, \"p95\": 15.1865} 'Battery Power'",
+  "0 new {\"p50\": 1.7169, \"p95\": 7.3289} 'Battery Power'",
+  "1 new {\"p50\": 2.1279, \"p95\": 8.1687} 'Battery Power'",
+  "1 old {\"p50\": 2.8259, \"p95\": 15.3442} 'Battery Power'",
+  "2 old {\"p50\": 7.9785, \"p95\": 19.8636} 'Battery Power'",
+  "2 new {\"p50\": 2.206, \"p95\": 6.9125} 'Battery Power'"
+ ]
+}
